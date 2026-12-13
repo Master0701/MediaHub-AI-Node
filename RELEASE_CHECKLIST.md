@@ -9,6 +9,8 @@
 - [ ] AI-Node-Version aktualisiert
 - [ ] Windows-Compute-Node-Version geprüft
 - [ ] CHANGELOG und Release-Notizen aktuell
+- [ ] Plugin-Integrationsquellen aus `PLUGIN_TEST_COMMIT` in separatem Checkout geprüft
+- [ ] Bei Wiederaufnahme: alter Tag unveröffentlicht, Commit und Remote-Tag stimmen überein
 - [ ] Dokumentation aktuell
 - [ ] Drittanbieter-Lizenzen vollständig geprüft
 - [ ] keine lokalen Tokens, Pairing-Daten oder Secrets enthalten
@@ -18,7 +20,7 @@
 - [ ] bestehender Pi-Online-Installer unverändert
 - [ ] `python -m compileall app tests -q`
 - [ ] `python -m pytest`
-- [ ] `python -m ruff check .`
+- [ ] `python -m ruff check --extend-exclude backup,windows_compute_node/runtime .`
 - [ ] `python release.py`
 - [ ] Raspberry-Pi-/Linux-ZIP neu gebaut oder unverändert aus dem angegebenen Quellrelease übernommen und geprüft
 - [ ] SHA-256 des ZIP geprüft

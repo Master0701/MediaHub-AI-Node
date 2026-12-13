@@ -8,7 +8,8 @@
 - Pi-Online-Installer unverändert.
 - Speech-/Voice-Pakete v0.1.0 technisch veröffentlicht und Pins abgeglichen.
 - Lokaler Nulltest v1.0.38: acht PASS laut Projektprotokoll; GLiNER-Installationsbestätigung separat fehlgeschlagen, Originalquellen wiederhergestellt.
-- Endgültiger Windows-Build, GitHub-Release und Online-Nulltest offen.
+- Plugin-Release v0.5.35 veröffentlicht; Node-Integrationsquellen sind auf Commit `161045ce1388dc02830edb5bdc575df7e2a306ed` festgelegt.
+- Wiederaufnahme des unveröffentlichten AI-Node-Tags v0.9.2 vorbereitet; endgültiger GitHub-Release und Online-Nulltest offen.
 - Offene Weitergaberechte und Quellcode-Nachweise siehe [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 - Details: [RELEASE_NOTES.md](RELEASE_NOTES.md).
 

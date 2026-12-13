@@ -26,6 +26,14 @@ jobs:
           python-version: "3.13"
           cache: pip
 
+      - name: Plugin-Integrationsquellen bereitstellen
+        shell: bash
+        run: |
+          set -euo pipefail
+          PLUGINS="$RUNNER_TEMP/MediaHub-Plugins"
+          python -c 'from pathlib import Path; import sys; from release_node import prepare_plugin_test_sources; prepare_plugin_test_sources(Path(sys.argv[1]))' "$PLUGINS"
+          echo "MEDIAHUB_PLUGINS_SOURCE=$PLUGINS" >> "$GITHUB_ENV"
+
       - name: Abhängigkeiten installieren
         run: |
           python -m pip install --upgrade pip

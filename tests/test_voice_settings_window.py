@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -14,7 +15,8 @@ sys.path.insert(0, str(NODE))
 VOICE = (
     Path(sys.argv.pop(1)).resolve()
     if __name__ == "__main__"
-    else NODE.parent / "MediaHub-Plugins" / "ai_node_plugins" / "voice_assistant"
+    else Path(os.environ.get("MEDIAHUB_PLUGINS_SOURCE", str(NODE.parent / "MediaHub-Plugins")))
+    / "ai_node_plugins" / "voice_assistant"
 )
 from windows_compute_node.tray.voice_settings_window import (  # noqa: E402
     DEFAULT_DEVICE,

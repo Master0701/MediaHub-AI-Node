@@ -201,6 +201,7 @@ def verify_zip(archive_path: Path) -> None:
 
     required = (
         "install.sh",
+        "shared/node_activity.py",
         "docs/INSTALLATION.md",
         "docs/UPDATE.md",
         "docs/UNINSTALL.md",
@@ -265,7 +266,8 @@ def main() -> int:
                 "Tests ausführen",
             )
             run_check(
-                [sys.executable, "-m", "ruff", "check", "--extend-exclude", "backup", "."],
+                [sys.executable, "-m", "ruff", "check", "--extend-exclude",
+                 "backup,windows_compute_node/runtime", "."],
                 "Ruff-Codeprüfung",
             )
 

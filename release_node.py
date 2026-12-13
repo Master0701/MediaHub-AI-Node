@@ -2,14 +2,20 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
+import urllib.error
+import urllib.request
 from pathlib import Path
 
-from release_versions import LINUX_REUSE_TAG, RELEASE_TAG
+from release_versions import LINUX_REUSE_TAG, PLUGIN_TEST_COMMIT, RELEASE_TAG
 
 ROOT = Path(__file__).resolve().parent
+PLUGIN_TEST_REPOSITORY = "https://github.com/Master0701/MediaHub_Plugins.git"
 
 PENDING = ROOT / "RELEASE_NOTES_PENDING.md"
 RELEASE_DIR = ROOT / "release"
@@ -94,6 +100,24 @@ def git(
         *args,
         capture=capture,
     )
+
+
+def prepare_plugin_test_sources(destination: Path) -> None:
+    """Fetch the pinned test source tree, outside the Node repository."""
+    destination = destination.resolve()
+    if destination.exists():
+        raise ReleaseError(f"Test-Checkout existiert bereits: {destination}")
+    git("clone", "--no-checkout", PLUGIN_TEST_REPOSITORY, str(destination))
+    git("-C", str(destination), "checkout", "--detach", PLUGIN_TEST_COMMIT)
+    actual = git("-C", str(destination), "rev-parse", "HEAD", capture=True)
+    if actual != PLUGIN_TEST_COMMIT:
+        raise ReleaseError("Plugin-Testcommit stimmt nicht mit release_versions.py überein.")
+    for path in (
+        "ai_node_plugins/voice_assistant/plugin.py",
+        "ai_node_plugins/gliner/runtime_manager.py",
+    ):
+        if not (destination / path).is_file():
+            raise ReleaseError(f"Erforderliche Plugin-Testquelle fehlt: {path}")
 
 
 def read_python_constant(
@@ -272,6 +296,7 @@ def worktree_entries() -> list[tuple[str, str]]:
     output = git(
         "status",
         "--porcelain=v1",
+        "--untracked-files=all",
         "-z",
         capture=True,
     )
@@ -769,6 +794,76 @@ def ensure_tag_is_free(
         raise ReleaseError(f"Der Tag {tag} existiert auf origin bereits.")
 
 
+def failed_tag_ref(tag: str, expected_commit: str) -> str:
+    """Permit an explicit recovery only for an unpublished, unchanged tag."""
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag) or not re.fullmatch(
+        r"[0-9a-f]{40}", expected_commit
+    ):
+        raise ReleaseError("Retry benötigt einen regulären Tag und den vollständigen alten Commit.")
+    origin = git("remote", "get-url", "origin", capture=True)
+    if origin not in (
+        "https://github.com/Master0701/MediaHub-AI-Node.git",
+        "https://github.com/Master0701/MediaHub-AI-Node",
+        "git@github.com:Master0701/MediaHub-AI-Node.git",
+    ):
+        raise ReleaseError("Retry nur für das vorgesehene AI-Node-Repository.")
+    ref = f"refs/tags/{tag}"
+    lines = git("ls-remote", "--tags", "origin", ref, ref + "^{}", capture=True)
+    refs = {name: sha for sha, name in (line.split() for line in lines.splitlines())}
+    old = refs.get(ref)
+    if not old or refs.get(ref + "^{}", old) != expected_commit:
+        raise ReleaseError(
+            "Remote-Tag fehlt oder zeigt nicht auf den angegebenen fehlgeschlagenen Commit."
+        )
+    if (
+        git("rev-parse", ref, capture=True) != old
+        or git("rev-list", "-n", "1", tag, capture=True) != expected_commit
+    ):
+        raise ReleaseError("Lokaler und entfernter Tag stimmen nicht überein.")
+    if git("branch", "--show-current", capture=True) != "main":
+        raise ReleaseError("Retry benötigt den main-Branch.")
+    git("merge-base", "--is-ancestor", expected_commit, "HEAD")
+    # A missing release is meaningful only if the repository itself is accessible.
+    base = "https://api.github.com/repos/Master0701/MediaHub-AI-Node"
+    headers = {"User-Agent": "MediaHub-Release-Assistent", "Accept": "application/vnd.github+json"}
+    with urllib.request.urlopen(
+        urllib.request.Request(base, headers=headers), timeout=30
+    ) as response:
+        if json.load(response).get("full_name", "").lower() != "master0701/mediahub-ai-node":
+            raise ReleaseError("GitHub-Repository nicht eindeutig bestätigt.")
+    try:
+        with urllib.request.urlopen(
+            urllib.request.Request(base + "/releases/tags/" + tag, headers=headers), timeout=30
+        ):
+            raise ReleaseError("Bereits veröffentlichter Release bleibt unverändert.")
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            raise
+    return old
+
+
+def publish_failed_tag(tag: str, expected_commit: str, original_ref: str) -> None:
+    old = failed_tag_ref(tag, expected_commit)
+    if old != original_ref:
+        raise ReleaseError("Tag wurde während der Prüfung verändert.")
+    ref = f"refs/tags/{tag}"
+    # No remote deletion. Atomic, leased push protects against concurrent tag changes.
+    run("git", "tag", "-f", "-a", tag, "-m", f"MediaHub-AI-Node {tag}")
+    new = git("rev-parse", ref, capture=True)
+    try:
+        git(
+            "push", "--atomic", f"--force-with-lease={ref}:{old}",
+            "origin", "HEAD:refs/heads/main", f"{ref}:{ref}",
+        )
+    except Exception:
+        git("update-ref", ref, old, new)
+        raise
+    tagged = git("rev-list", "-n", "1", tag, capture=True)
+    if tagged != git("rev-parse", "HEAD", capture=True):
+        raise ReleaseError(f"Tag {tag} zeigt nicht auf HEAD.")
+    print(f"Release {tag} wurde erneut angestoßen.")
+
+
 def show_release_summary(
     tag: str,
     ai_version: str,
@@ -875,6 +970,12 @@ def main() -> int:
         action="store_true",
     )
 
+    parser.add_argument(
+        "--retry-failed-tag",
+        metavar="OLD_COMMIT",
+        help="Fehlgeschlagenen unveröffentlichten Tag gezielt wiederaufnehmen",
+    )
+
     args = parser.parse_args()
 
     global SKIP_BUILD_TESTS
@@ -920,9 +1021,11 @@ def main() -> int:
             "gewünschte Release-Version setzen."
         )
 
-    ensure_tag_is_free(
-        tag,
+    retry_ref = (
+        failed_tag_ref(tag, args.retry_failed_tag) if args.retry_failed_tag else None
     )
+    if retry_ref is None:
+        ensure_tag_is_free(tag)
 
     if not PENDING.is_file():
         create_pending_release_notes(
@@ -947,11 +1050,24 @@ def main() -> int:
     print(f"AI-Node Version:        {ai_version}")
     print(f"Windows Compute Node:   {windows_version}")
 
-    run_checks(
-        skip_tests=args.skip_tests,
-    )
-
-    build_all()
+    if args.skip_tests:
+        run_checks(skip_tests=True)
+        build_all()
+    else:
+        # Use the same committed source snapshot as CI, never a developer's dirty tree.
+        with tempfile.TemporaryDirectory(prefix="mediahub-node-plugin-tests-") as temporary:
+            sources = Path(temporary) / "MediaHub-Plugins"
+            prepare_plugin_test_sources(sources)
+            previous = os.environ.get("MEDIAHUB_PLUGINS_SOURCE")
+            os.environ["MEDIAHUB_PLUGINS_SOURCE"] = str(sources)
+            try:
+                run_checks(skip_tests=False)
+                build_all()
+            finally:
+                if previous is None:
+                    os.environ.pop("MEDIAHUB_PLUGINS_SOURCE", None)
+                else:
+                    os.environ["MEDIAHUB_PLUGINS_SOURCE"] = previous
 
     verify_artifacts(
         ai_version,
@@ -992,9 +1108,10 @@ def main() -> int:
         if answer.strip() != "RELEASE":
             raise ReleaseError("Veröffentlichung wurde nicht bestätigt.")
 
-    publish(
-        tag,
-    )
+    if retry_ref is not None:
+        publish_failed_tag(tag, args.retry_failed_tag, retry_ref)
+    else:
+        publish(tag)
 
     return 0
 

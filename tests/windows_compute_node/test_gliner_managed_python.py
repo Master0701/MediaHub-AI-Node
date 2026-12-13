@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -15,7 +16,8 @@ source_override = os.environ.get("MEDIAHUB_GLINER_RUNTIME_MANAGER")
 RUNTIME_FILE = (
     Path(source_override)
     if source_override
-    else ROOT.parent / "MediaHub-Plugins" / "ai_node_plugins" / "gliner" / "runtime_manager.py"
+    else Path(os.environ.get("MEDIAHUB_PLUGINS_SOURCE", str(ROOT.parent / "MediaHub-Plugins")))
+    / "ai_node_plugins" / "gliner" / "runtime_manager.py"
 )
 
 pytestmark = pytest.mark.skipif(
@@ -58,6 +60,8 @@ def test_gliner_requires_managed_python(monkeypatch):
         forbidden_fallback,
     )
 
+    # Exercise the Windows-only contract on Linux CI without mutating os.name globally.
+    monkeypatch.setattr(module, "os", SimpleNamespace(name="nt"))
     with pytest.raises(RuntimeError):
         module.runtime_base_python()
 

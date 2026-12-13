@@ -12,9 +12,14 @@
 - Kontrollierte Installationsplanung, Aktivierung und Deaktivierung über den vorhandenen Plugin-Assistenten; Authentifizierung und Paketprüfsummen beibehalten.
 - Automatische Neustarts mit einmaligem Wartungsauftrag, Erhalt der Node-Identität und erneuter Worker-Registrierung.
 - Bestehende LAN-HTTPS-Schnittstelle, getrennte Plugin-Pakete und Windows-Installationswege beibehalten.
-- Wiederhergestellte GLiNER-/SmolVLM2-Bezugspunkte erhalten; endgültiges Windows-Paket neu bauen.
+- Wiederhergestellte GLiNER-/SmolVLM2-Bezugspunkte erhalten.
 
-> Release-Vorbereitung vom 12.12.2026. Zielversionen; noch kein veröffentlichter Stand. Freigabe und endgültige Builds über die bestehenden Release-Assistenten. Keine Aussage über abgeschlossene Weitergaberechte oder einen bestandenen Online-Nulltest.
+> Die endgültige Online-Installationsabnahme und die offenen Weitergaberechte sind hiervon getrennt.
+
+## Release-Infrastruktur
+
+- Die Integrationstests beziehen die veröffentlichten Plugin-Quellen v0.5.35 aus Commit `161045ce1388dc02830edb5bdc575df7e2a306ed`. Lokaler Release-Assistent und GitHub Actions verwenden denselben Quellstand.
+- Ein fehlgeschlagener, noch nicht veröffentlichter Tag kann gezielt über den vorhandenen Release-Assistenten wiederaufgenommen werden. Veröffentlichte Tags bleiben unverändert.
 
 ## Test- und Freigabestand
 
