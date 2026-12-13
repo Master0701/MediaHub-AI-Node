@@ -15,6 +15,8 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from windows_compute_node.runtime_support.local_assets import LocalAssets
+
 
 class PluginInstallError(RuntimeError):
     pass
@@ -32,6 +34,240 @@ class ComputePluginInstaller:
             parents=True,
             exist_ok=True,
         )
+
+    def get_voice_installation_plan(self, *, cuda: bool = False) -> dict[str, Any]:
+        from windows_compute_node.runtime_support import voice_tool_manager
+
+        return voice_tool_manager.installation_plan(cuda=cuda)
+
+    def get_voice_local_status(
+        self, *, runtime_root: Path, verify_ownership: bool = False
+    ) -> dict[str, Any]:
+        from windows_compute_node.runtime_support import voice_tool_manager
+
+        return voice_tool_manager.inventory(runtime_root, verify_ownership=verify_ownership)
+
+    def preview_voice_dev_removal(self, *, runtime_root: Path) -> dict[str, Any]:
+        from windows_compute_node.runtime_support import voice_install_control
+
+        return voice_install_control.removal_preview(runtime_root)
+
+    def execute_voice_dev_preparation(self, package_path: Path, **options) -> dict[str, Any]:
+        from windows_compute_node.runtime_support import voice_install_control
+
+        return voice_install_control.prepare_local(self, package_path, **options)
+
+    def execute_voice_dev_release(self, **options) -> dict[str, Any]:
+        from windows_compute_node.runtime_support import voice_install_control
+
+        return voice_install_control.release_local(self, **options)
+
+    def change_voice_dev_model_groups(
+        self, *, runtime_root: Path, groups, sources, **options
+    ) -> dict[str, Any]:
+        from windows_compute_node.runtime_support.voice_model_groups import change_groups
+
+        return change_groups(runtime_root, groups, sources, **options)
+
+    def register_voice_private_candidate(self, package_path: Path, **options) -> dict[str, Any]:
+        from windows_compute_node.runtime_support.voice_private_registration import (
+            register_candidate,
+        )
+
+        return register_candidate(self, package_path, **options)
+
+    def unregister_voice_private_candidate(self, **options) -> dict[str, Any]:
+        from windows_compute_node.runtime_support.voice_private_registration import (
+            unregister_candidate,
+        )
+
+        return unregister_candidate(self, **options)
+
+    def activate_prepared_voice_dev(self, package_path: Path, **options) -> dict[str, Any]:
+        from windows_compute_node.runtime_support import voice_install_control
+
+        return voice_install_control.activate_prepared_local(self, package_path, **options)
+
+    def install_voice_dev_local(self, package_path: Path, **options) -> dict[str, Any]:
+        from windows_compute_node.runtime_support import voice_install_control
+
+        return voice_install_control.install_local(self, package_path, **options)
+
+    def deactivate_voice_dev_local(self, **options) -> dict[str, Any]:
+        from windows_compute_node.runtime_support import voice_install_control
+
+        return voice_install_control.deactivate_local(self, **options)
+
+    def prepare_voice_dev_runtime(
+        self,
+        package_path: Path,
+        *,
+        runtime_root: Path,
+        managed_python: Path,
+        archives: dict[str, Path],
+        approved: bool = False,
+        cuda_wheels: dict[str, Path] | None = None,
+        cuda_ack: str | None = None,
+    ) -> dict[str, Any]:
+        """Explicit local DEV path; never installs or publishes the plugin itself."""
+        if approved is not True:
+            raise PluginInstallError("Voice DEV-Runtime: ausdrueckliche Freigabe fehlt.")
+        manifest = self.inspect_package(package_path)
+        if (
+            manifest.get("id") != "mediahub.voice_assistant"
+            or manifest.get("package_stage") != "inspection_only"
+            or manifest.get("version") != "0.1.0-dev"
+            or manifest.get("catalog", {}).get("auto_install") is not False
+        ):
+            raise PluginInstallError("Voice DEV-Paket nicht freigegeben.")
+        from windows_compute_node.runtime_support import voice_runtime
+
+        try:
+            options = (
+                {}
+                if cuda_wheels is None and cuda_ack is None
+                else {"cuda_wheels": cuda_wheels, "cuda_ack": cuda_ack}
+            )
+            return voice_runtime.prepare_dev(
+                runtime_root, managed_python, archives, approved=True, **options
+            )
+        except Exception as exc:
+            raise PluginInstallError(f"Voice DEV-Runtime: {exc}") from exc
+
+    def prepare_voice_dev_models(
+        self,
+        package_path: Path,
+        *,
+        runtime_root: Path,
+        sources: dict[str, Path],
+        approved: bool = False,
+        license_ack: str | None = None,
+    ) -> dict[str, Any]:
+        """Private local model storage; no activation, downloads or production install."""
+        if approved is not True:
+            raise PluginInstallError("Voice DEV-Modelle: ausdrueckliche Freigabe fehlt.")
+        manifest = self.inspect_package(package_path)
+        if (
+            manifest.get("id") != "mediahub.voice_assistant"
+            or manifest.get("package_stage") != "inspection_only"
+            or manifest.get("version") != "0.1.0-dev"
+            or manifest.get("catalog", {}).get("auto_install") is not False
+        ):
+            raise PluginInstallError("Voice DEV-Paket nicht freigegeben.")
+        from windows_compute_node.runtime_support import voice_models
+
+        try:
+            return voice_models.prepare_dev(
+                runtime_root, sources, approved=True, license_ack=license_ack
+            )
+        except Exception as exc:
+            raise PluginInstallError(f"Voice DEV-Modelle: {exc}") from exc
+
+    def prepare_voice_dev_bundle(
+        self,
+        package_path: Path,
+        *,
+        runtime_root: Path,
+        managed_python: Path,
+        archives: dict[str, Path],
+        sources: dict[str, Path],
+        approved: bool = False,
+        node_stopped: bool = False,
+        license_ack: str | None = None,
+        cuda_wheels: dict[str, Path] | None = None,
+        cuda_ack: str | None = None,
+        model_groups: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Trusted private DEV provisioning; no activation or production install."""
+        if approved is not True or node_stopped is not True:
+            raise PluginInstallError("Voice DEV: Freigabe und gestoppter Node erforderlich.")
+        manifest = self.inspect_package(package_path)
+        if (
+            manifest.get("id") != "mediahub.voice_assistant"
+            or manifest.get("package_stage") != "inspection_only"
+            or manifest.get("version") != "0.1.0-dev"
+            or manifest.get("catalog", {}).get("auto_install") is not False
+        ):
+            raise PluginInstallError("Voice DEV-Paket nicht freigegeben.")
+        from windows_compute_node.runtime_support import voice_lifecycle
+
+        try:
+            options = (
+                {}
+                if cuda_wheels is None and cuda_ack is None
+                else {"cuda_wheels": cuda_wheels, "cuda_ack": cuda_ack}
+            )
+            if model_groups is not None:
+                options["groups"] = model_groups
+            return voice_lifecycle.prepare(
+                runtime_root,
+                managed_python,
+                archives,
+                sources,
+                approved=True,
+                node_stopped=True,
+                license_ack=license_ack,
+                **options,
+            )
+        except Exception as exc:
+            raise PluginInstallError(f"Voice DEV-Bundle: {exc}") from exc
+
+    def bind_voice_dev_bundle(
+        self,
+        *,
+        runtime_root: Path,
+        managed_python: Path,
+        approved: bool = False,
+        node_stopped: bool = False,
+        license_ack: str | None = None,
+    ) -> dict[str, Any]:
+        """Explicit private path selection; production install remains blocked."""
+        from windows_compute_node.runtime_support import voice_lifecycle
+
+        try:
+            return voice_lifecycle.bind(
+                runtime_root,
+                managed_python,
+                approved=approved,
+                node_stopped=node_stopped,
+                license_ack=license_ack,
+            )
+        except Exception as exc:
+            raise PluginInstallError(f"Voice DEV-Bindung: {exc}") from exc
+
+    def unbind_voice_dev_bundle(
+        self, *, runtime_root: Path, approved: bool = False, node_stopped: bool = False
+    ) -> dict[str, Any]:
+        from windows_compute_node.runtime_support import voice_lifecycle
+
+        try:
+            return voice_lifecycle.unbind(
+                runtime_root, approved=approved, node_stopped=node_stopped
+            )
+        except Exception as exc:
+            raise PluginInstallError(f"Voice DEV-Bindung: {exc}") from exc
+
+    def release_voice_dev_bundle(
+        self,
+        *,
+        runtime_root: Path,
+        approved: bool = False,
+        node_stopped: bool = False,
+        remove_unused: bool = False,
+    ) -> dict[str, Any]:
+        """Explicit private DEV removal; not part of public plugin uninstall yet."""
+        from windows_compute_node.runtime_support import voice_lifecycle
+
+        try:
+            return voice_lifecycle.release(
+                runtime_root,
+                voice_lifecycle.OWNER,
+                approved=approved,
+                node_stopped=node_stopped,
+                remove_unused=remove_unused,
+            )
+        except Exception as exc:
+            raise PluginInstallError(f"Voice DEV-Bundle: {exc}") from exc
 
     def _prepare_gliner_runtime(
         self, manifest: dict[str, Any], package_root: Path
@@ -346,6 +582,23 @@ class ComputePluginInstaller:
             )
             if pip.returncode != 0:
                 raise PluginInstallError("pip fehlt in der isolierten Plugin-Umgebung.")
+            speech_pip_args = []
+            speech_pip_env = None
+            if plugin_id == "mediahub.speech_to_text":
+                if os.environ.get("MEDIAHUB_OFFLINE_ASSET_MANIFEST"):
+                    speech_pip_args = LocalAssets.from_env().pip_arguments(
+                        os.environ.get("MEDIAHUB_OFFLINE_PROFILE", "cpu")
+                    )
+                else:
+                    from windows_compute_node.runtime_support import speech_release_assets
+
+                    speech_pip_args = speech_release_assets.pip_arguments("cpu")
+                    speech_pip_env = {
+                        key: value
+                        for key, value in os.environ.items()
+                        if not key.upper().startswith("PIP_")
+                    }
+                    speech_pip_env["PIP_CONFIG_FILE"] = os.devnull
             result = subprocess.run(
                 [
                     str(python_path),
@@ -353,8 +606,10 @@ class ComputePluginInstaller:
                     "pip",
                     "install",
                     "--disable-pip-version-check",
+                    *speech_pip_args,
                     *dependencies,
                 ],
+                **({"env": speech_pip_env} if speech_pip_env is not None else {}),
                 capture_output=True,
                 text=True,
                 check=False,
@@ -598,28 +853,10 @@ class ComputePluginInstaller:
                                 raise PluginInstallError("Symbolischer Link im GLiNER-Modell-ZIP.")
                         archive.extractall(stage)
             else:
-                script = (
-                    "import sys\n"
-                    "from huggingface_hub import snapshot_download\n"
-                    "snapshot_download(repo_id=sys.argv[1], local_dir=sys.argv[2], max_workers=2)\n"
-                )
-                result = subprocess.run(
-                    [str(python), "-c", script, repository, str(stage)],
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    check=False,
-                    timeout=3600,
-                    env={**runtime_env, "HF_HUB_OFFLINE": "0", "TRANSFORMERS_OFFLINE": "0"},
-                )
-                if result.returncode:
-                    raise PluginInstallError(
-                        "Modell-Download fehlgeschlagen: "
-                        + (result.stderr or result.stdout or "Unbekannter Fehler")[-1600:]
-                    )
+                # Local catalog resolves the exact reviewed archive; no Hugging Face fallback.
+                LocalAssets.from_env().extract_model(repository, stage)
             if not validate(stage):
-                raise PluginInstallError("Modell heruntergeladen, aber Pflichtdateien fehlen.")
+                raise PluginInstallError("Lokales Modell unvollstaendig: Pflichtdateien fehlen.")
             prepare_local_tokenizer(stage)
             prepare_local_backbone(stage)
             offline_check(stage)
@@ -691,10 +928,35 @@ class ComputePluginInstaller:
         speech_profile: str = "cpu",
         interaktions_ki_approved: bool = False,
         interaktions_ki_tools: dict[str, Any] | None = None,
+        voice_approved: bool = False,
     ) -> dict[str, Any]:
         package_path = Path(package_path)
 
         manifest = self.inspect_package(package_path)
+        if manifest.get("id") == "mediahub.voice_assistant":
+            if manifest.get("package_stage") != "release":
+                raise PluginInstallError(
+                    "Voice Assistant: Produktionsinstallation noch nicht freigegeben."
+                )
+            from windows_compute_node.runtime_support import (
+                voice_release_registration as voice_release,
+            )
+
+            if voice_approved is not True:
+                raise PluginInstallError(
+                    "Voice Assistant: bestaetigter Installationsplan erforderlich."
+                )
+            try:
+                voice_release.validate_manifest(manifest)
+                voice_release.validate_archive(package_path)
+                voice_target = self.plugin_root / "mediahub.voice_assistant"
+                if (voice_target / "private_voice_registration.json").exists():
+                    raise ValueError("Private Voice zuerst ueber gestoppte Wartung entfernen.")
+                if voice_target.exists():
+                    raise ValueError("Vorhandenen Voice Assistant zuerst regulaer deinstallieren.")
+                voice_status = voice_release.require_prepared(self.plugin_root.parent, health=True)
+            except (OSError, ValueError, RuntimeError) as exc:
+                raise PluginInstallError(f"Voice Assistant: {exc}") from exc
 
         for dependency in manifest.get("dependencies", []):
             if not isinstance(dependency, dict):
@@ -821,7 +1083,9 @@ class ComputePluginInstaller:
             if not entry_file.is_file():
                 raise PluginInstallError("Entrypoint-Datei fehlt.")
 
-            if plugin_id == "mediahub.gliner":
+            if plugin_id == "mediahub.voice_assistant":
+                runtime_status = voice_status
+            elif plugin_id == "mediahub.gliner":
                 runtime_status = self._prepare_gliner_runtime(manifest, package_root)
             elif plugin_id == "mediahub.smolvlm2":
                 runtime_status = self._prepare_smolvlm2_runtime(manifest, package_root)
@@ -846,8 +1110,10 @@ class ComputePluginInstaller:
                     )
                 try:
                     runtime_status = adapter.prepare_runtime(
-                        manifest, package_root, approved=interaktions_ki_approved,
-                        pinned_tools=interaktions_ki_tools
+                        manifest,
+                        package_root,
+                        approved=interaktions_ki_approved,
+                        pinned_tools=interaktions_ki_tools,
                     )
                 except Exception as exc:
                     raise PluginInstallError(
@@ -968,6 +1234,16 @@ class ComputePluginInstaller:
             raise PluginInstallError("Plugin ist nicht installiert.")
 
         manifest_path = target / "plugin.json"
+        if plugin_id == "mediahub.voice_assistant":
+            # Never allow the live generic uninstall path to bypass private lifecycle.
+            if (target / "private_voice_registration.json").exists():
+                raise PluginInstallError(
+                    "Private Voice: gestoppten Node und lokale Deinstallation verwenden."
+                )
+            if manifest_path.is_file():
+                candidate = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+                if candidate.get("package_stage") == "inspection_only":
+                    raise PluginInstallError("Private Voice: lokale Deinstallation erforderlich.")
 
         name = plugin_id
         version = ""

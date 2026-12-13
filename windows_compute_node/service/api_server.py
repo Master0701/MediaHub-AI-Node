@@ -10,6 +10,7 @@ import shutil
 import threading
 import time
 import uuid
+from functools import wraps
 from http.server import (
     BaseHTTPRequestHandler,
     ThreadingHTTPServer,
@@ -17,7 +18,6 @@ from http.server import (
 from pathlib import Path
 from typing import Any
 
-from shared.node_activity import NodeActivityController
 from windows_compute_node.config.node_identity import (
     NodeIdentity,
 )
@@ -27,6 +27,8 @@ from windows_compute_node.config.settings import (
 from windows_compute_node.hardware.capabilities import (
     get_capabilities,
 )
+from windows_compute_node.hardware.gpu_telemetry import nvidia_free_memory
+from windows_compute_node.hardware.resource_manager import ResourceManager
 from windows_compute_node.jobs.input_cleanup import (
     JobInputCleanup,
 )
@@ -41,13 +43,19 @@ from windows_compute_node.plugins.installer import (
 from windows_compute_node.plugins.loader import (
     ComputePluginLoader,
 )
+from windows_compute_node.runtime_support import voice_release_restart
 from windows_compute_node.security.api_token import (
     NodeApiToken,
 )
 from windows_compute_node.security.pairing import (
     PairingManager,
 )
+from windows_compute_node.service import voice_settings_web, voice_tool_api
 from windows_compute_node.service.interaktions_ki_web_service import InteraktionsKIWebService
+from windows_compute_node.service.node_lifecycle import (
+    LifecycleUnavailable,
+    WindowsNodeActivityController,
+)
 from windows_compute_node.service.runtime_status import (
     ComputeNodeRuntimeStatus,
 )
@@ -58,6 +66,18 @@ from windows_compute_node.workers.dispatcher import (
 from windows_compute_node.workers.registry import (
     WorkerRegistry,
 )
+
+
+def plugin_maintenance(method):
+    @wraps(method)
+    def guarded(self, *args, **kwargs):
+        try:
+            with self.activity.maintenance():
+                return method(self, *args, **kwargs)
+        except LifecycleUnavailable as exc:
+            raise PluginInstallError(str(exc)) from exc
+
+    return guarded
 
 
 class ComputeNodeAPI:
@@ -82,6 +102,7 @@ class ComputeNodeAPI:
 
         self.pairing_code = self.pairing.create_code()
 
+        self.resource_manager = ResourceManager(nvidia_free_memory)
         self.jobs = JobQueue()
         self.runtime_status = ComputeNodeRuntimeStatus()
         self.workers = WorkerRegistry()
@@ -90,8 +111,10 @@ class ComputeNodeAPI:
             jobs=self.jobs,
             workers=self.workers,
             runtime_dir=self.runtime_dir,
+            resource_manager=self.resource_manager,
         )
 
+        self.voice_restart_available = False  # only the real Windows launcher enables this
         self._install_plans = {}
         self._install_plan_lock = threading.RLock()
         self._install_plan_dir = self.runtime_dir / "plugin_install_plans"
@@ -104,55 +127,92 @@ class ComputeNodeAPI:
             plugin_root=(self.runtime_dir / "plugins"),
             workers=self.workers,
             capabilities_provider=(get_capabilities),
+            resource_manager=self.resource_manager,
         )
 
         self.plugin_load_results = self.plugin_loader.load_all()
         self.interaktions_ki_web = InteraktionsKIWebService(self)
 
-        self.activity = NodeActivityController(
+        self.activity = WindowsNodeActivityController(
             idle_timeout_seconds=900.0,
-            sleep_callback=(self.plugin_loader.sleep_all),
-            wake_callback=(self.plugin_loader.wake_all),
+            sleep_callback=self._sleep_plugins,
+            wake_callback=self._wake_plugins,
         )
 
         self.dispatcher.activity = self.activity
 
-    def reload_plugins(
-        self,
-    ) -> list[dict[str, Any]]:
-        """Lädt Plugin- und Worker-Runtime vollständig neu."""
+    @staticmethod
+    def _check_lifecycle_errors(errors):
+        if errors:
+            raise RuntimeError(f"Plugin lifecycle failed: {errors}")
 
-        self.interaktions_ki_web.stop()
-        self.plugin_loader.shutdown_all()
+    def _sleep_plugins(self):
+        self._check_lifecycle_errors(self.plugin_loader.sleep_all())
 
-        self.workers = WorkerRegistry()
+    def _wake_plugins(self):
+        self._check_lifecycle_errors(self.plugin_loader.wake_all())
 
-        self.dispatcher = JobDispatcher(
-            jobs=self.jobs,
-            workers=self.workers,
-            runtime_dir=self.runtime_dir,
-        )
-
-        self.plugin_loader = ComputePluginLoader(
-            plugin_root=(self.runtime_dir / "plugins"),
-            workers=self.workers,
-            capabilities_provider=(get_capabilities),
-        )
-
-        self.plugin_load_results = self.plugin_loader.load_all()
-        self.interaktions_ki_web.start()
-
-        self.activity.sleep_callback = self.plugin_loader.sleep_all
-        self.activity.wake_callback = self.plugin_loader.wake_all
-
-        self.dispatcher.activity = self.activity
-
+    @plugin_maintenance
+    def reload_plugins(self) -> list[dict[str, Any]]:
+        """Replace workers only while no dispatched job is active."""
+        try:
+            self.interaktions_ki_web.stop()
+            self._check_lifecycle_errors(self.plugin_loader.shutdown_all())
+            workers = WorkerRegistry()
+            loader = ComputePluginLoader(
+                plugin_root=self.runtime_dir / "plugins",
+                workers=workers,
+                capabilities_provider=get_capabilities,
+                resource_manager=self.resource_manager,
+            )
+            # Keep the dispatcher identity stable: an HTTP request that already
+            # holds a reference cannot accidentally execute on the old registry.
+            self.plugin_loader = loader
+            self.workers = workers
+            self.dispatcher.workers = workers
+            self.plugin_load_results = loader.load_all()
+            self.interaktions_ki_web.start()
+        except Exception as exc:
+            self.activity.mark_reload_failed()
+            raise PluginInstallError(f"Plugin reload failed: {exc}") from exc
+        self.activity.mark_reloaded()
         return self.plugin_load_results
 
+    def shutdown_plugins(self):
+        self.activity.close_and_drain()
+        self.activity.stop_watcher()
+        self.interaktions_ki_web.stop()
+        return self.plugin_loader.shutdown_all()
+
+    @plugin_maintenance
     def uninstall_plugin(
         self,
         plugin_id: str,
     ) -> dict[str, Any]:
+        if plugin_id == "mediahub.voice_assistant":
+            target = self.plugin_installer.plugin_root / plugin_id
+            if not (target / "private_voice_registration.json").exists():
+                manifest_path = target / "plugin.json"
+                if manifest_path.is_file():
+                    voice_manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+                    if voice_manifest.get("package_stage") == "release":
+                        if not self.voice_restart_available:
+                            raise PluginInstallError(
+                                "Regulaerer Voice-Neustart nur im Windows-Launcher verfuegbar."
+                            )
+                        try:
+                            request = voice_release_restart.stage_remove(
+                                self.runtime_dir, uuid.uuid4().hex
+                            )
+                        except (OSError, ValueError, RuntimeError) as exc:
+                            raise PluginInstallError(str(exc)) from exc
+                        return {
+                            "uninstalled": False,
+                            "status": "restart_pending",
+                            "restart_required": True,
+                            "voice_restart": request,
+                            "plugins": self.plugin_load_results,
+                        }
         result = self.plugin_installer.uninstall(plugin_id)
 
         loaded = self.reload_plugins()
@@ -182,6 +242,15 @@ class ComputeNodeAPI:
         url = (
             "https://github.com/Master0701/MediaHub_Tools/releases/download/mediahub-tools/" + asset
         )
+        import os
+
+        # Local test inputs are never silently replaced by a remote download.
+        if os.environ.get("MEDIAHUB_OFFLINE_ASSET_MANIFEST"):
+            from windows_compute_node.runtime_support.local_assets import retrieve_asset
+
+            retrieve_asset(url, destination)
+            return
+
         # Windows PowerShell's HTTP stack succeeds on hosts where Python urllib times out.
         # Encode the command to avoid nested quote escaping and Unicode path problems.
         script = (
@@ -295,6 +364,29 @@ class ComputeNodeAPI:
                     raise PluginInstallError(
                         "Plugin ist bereits installiert; Ersetzen muss bestaetigt werden."
                     )
+                voice_plan = None
+                if plugin_id == "mediahub.voice_assistant":
+                    from windows_compute_node.runtime_support import (
+                        voice_release_registration as voice_release,
+                    )
+
+                    try:
+                        voice_release.validate_manifest(manifest)
+                        voice_release.validate_archive(package)
+                    except (OSError, ValueError, RuntimeError) as exc:
+                        raise PluginInstallError("Voice-Paket: " + str(exc)) from exc
+                    voice_plan = voice_release.plan_runtime(
+                        self.runtime_dir, cuda=speech_profile == "cuda"
+                    )
+                    voice_plan.update(
+                        {
+                            "restart_required": True,
+                            "restart_available": self.voice_restart_available,
+                            "confirmation_header": "X-Voice-License-Ack",
+                            "confirmation_value": "voice_model_terms_noncommercial_accepted",
+                            "status_endpoint": "/plugins/voice/restart-status",
+                        }
+                    )
                 runtime = manifest.get("runtime") or {}
                 if not isinstance(runtime, dict):
                     raise PluginInstallError("Ungueltige Runtime-Deklaration.")
@@ -305,8 +397,13 @@ class ComputeNodeAPI:
                     raise PluginInstallError("Ungueltige Python-Abhaengigkeiten.")
                 if speech_profile not in {"cpu", "cuda"}:
                     raise PluginInstallError("Ungueltiges Speech-Installationsprofil.")
-                if speech_profile != "cpu" and manifest.get("id") != "mediahub.speech_to_text":
-                    raise PluginInstallError("CUDA-Profil ist nur fuer Speech-to-Text zulaessig.")
+                if speech_profile != "cpu" and plugin_id not in {
+                    "mediahub.speech_to_text",
+                    "mediahub.voice_assistant",
+                }:
+                    raise PluginInstallError(
+                        "CUDA-Profil ist nur fuer Speech-to-Text oder Voice zulaessig."
+                    )
                 cuda_packages = []
                 if manifest.get("id") == "mediahub.speech_to_text" and speech_profile == "cuda":
                     cuda_packages = runtime.get("cuda_dependencies", [])
@@ -362,6 +459,12 @@ class ComputeNodeAPI:
                 ki_tools = (
                     self._stage_interaktions_ki_tools(directory, interaktions_ki_profile)
                     if plugin_id == "mediahub.interaktions_ki"
+                    or (
+                        plugin_id == "mediahub.voice_assistant"
+                        and any(
+                            step["plugin_id"] == "mediahub.interaktions_ki" for step in staged_steps
+                        )
+                    )
                     else None
                 )
                 response = {
@@ -397,6 +500,7 @@ class ComputeNodeAPI:
                             else None
                         ),
                         "confirmation_count": 1,
+                        "voice_runtime": voice_plan,
                         "interaktions_ki_tools": (
                             {
                                 "profile_requested": ki_tools["profile_requested"],
@@ -422,15 +526,16 @@ class ComputeNodeAPI:
                     "directory": directory,
                     "package": package,
                     "sha256": expected,
+                    "voice_requested": plugin_id == "mediahub.voice_assistant",
                     "replace": replace,
                     "steps": staged_steps,
                     "needs_managed_python": needs_managed_python,
                     "interaktions_ki_tools": ki_tools,
-                    "interaktions_ki_plugin_id": (
-                        plugin_id if plugin_id == "mediahub.interaktions_ki" else None
-                    ),
+                    "interaktions_ki_plugin_id": ("mediahub.interaktions_ki" if ki_tools else None),
                     "speech_profile": (
-                        speech_profile if plugin_id == "mediahub.speech_to_text" else "cpu"
+                        speech_profile
+                        if plugin_id in {"mediahub.speech_to_text", "mediahub.voice_assistant"}
+                        else "cpu"
                     ),
                     "expires": time.monotonic() + 900,
                 }
@@ -446,7 +551,10 @@ class ComputeNodeAPI:
                 shutil.rmtree(entry["directory"], ignore_errors=True)
         return {"cancelled": True}
 
-    def confirm_install_plan(self, plan_id: str, sha256: str) -> dict[str, Any]:
+    @plugin_maintenance
+    def confirm_install_plan(
+        self, plan_id: str, sha256: str, *, voice_license_ack=None
+    ) -> dict[str, Any]:
         with self._install_plan_lock:
             self._cleanup_install_plans()
             entry = self._install_plans.get(plan_id)
@@ -456,6 +564,19 @@ class ComputeNodeAPI:
                 raise PluginInstallError("SHA-256 stimmt nicht mit dem Installationsplan ueberein.")
             self._install_plans.pop(plan_id)
             try:
+                if entry.get("voice_requested"):
+                    if not self.voice_restart_available:
+                        raise PluginInstallError(
+                            "Regulaerer Voice-Neustart nur im Windows-Launcher verfuegbar."
+                        )
+                    try:
+                        voice_release_restart.check_install(
+                            self.runtime_dir,
+                            cuda=entry["speech_profile"] == "cuda",
+                            license_ack=voice_license_ack,
+                        )
+                    except (OSError, ValueError, RuntimeError) as exc:
+                        raise PluginInstallError("Voice-Runtime: " + str(exc)) from exc
                 ki_tools = entry.get("interaktions_ki_tools")
                 if ki_tools:
                     # Only after approval: download both archives from the pinned release.
@@ -483,6 +604,29 @@ class ComputeNodeAPI:
                         for key, _ in get_plugin_dependencies(manifest)
                     ):
                         self._ensure_managed_python_after_approval()
+                    if (
+                        entry.get("voice_requested")
+                        and step["plugin_id"] == "mediahub.voice_assistant"
+                    ):
+                        try:
+                            request = voice_release_restart.stage_install(
+                                self.runtime_dir,
+                                package,
+                                step["sha256"],
+                                plan_id,
+                                cuda=entry["speech_profile"] == "cuda",
+                                license_ack=voice_license_ack,
+                            )
+                        except (OSError, ValueError, RuntimeError) as exc:
+                            raise PluginInstallError("Voice-Neustart: " + str(exc)) from exc
+                        return {
+                            "installed": False,
+                            "status": "restart_pending",
+                            "restart_required": True,
+                            "voice_restart": request,
+                            "installation_steps": results,
+                            "plugins": self.plugin_load_results,
+                        }
                     result = self.install_plugin_package(
                         package,
                         expected_sha256=step["sha256"],
@@ -498,6 +642,12 @@ class ComputeNodeAPI:
                         ),
                         interaktions_ki_tools=(
                             ki_tools if step["plugin_id"] == "mediahub.interaktions_ki" else None
+                        ),
+                        **(
+                            {"voice_approved": True}
+                            if entry.get("voice_requested")
+                            and step["plugin_id"] == "mediahub.voice_assistant"
+                            else {}
                         ),
                     )
                     results.append(result)
@@ -535,6 +685,7 @@ class ComputeNodeAPI:
                 "Verwaltete Python 3.12.10 Runtime nach Installation nicht bereit."
             )
 
+    @plugin_maintenance
     def install_plugin_package(
         self,
         package_path: Path,
@@ -544,6 +695,7 @@ class ComputeNodeAPI:
         speech_profile: str = "cpu",
         interaktions_ki_approved: bool = False,
         interaktions_ki_tools: dict[str, Any] | None = None,
+        voice_approved: bool = False,
     ) -> dict[str, Any]:
         package_path = Path(package_path)
 
@@ -563,6 +715,7 @@ class ComputeNodeAPI:
             speech_profile=speech_profile,
             interaktions_ki_approved=interaktions_ki_approved,
             interaktions_ki_tools=interaktions_ki_tools,
+            **({"voice_approved": True} if voice_approved is True else {}),
         )
 
         loaded = self.reload_plugins()
@@ -636,6 +789,17 @@ class RequestHandler(
         )
         self.end_headers()
         self.wfile.write(body)
+
+    def _send_voice_restart_response(self, result):
+        request_id = result["voice_restart"]["id"]
+        try:
+            self._send_json(202, result)
+            self.wfile.flush()
+            voice_release_restart.arm_after_reply(self.api.runtime_dir, request_id)
+        except (OSError, ValueError, RuntimeError):
+            # Never grant a restart on a failed or unflushed response.
+            voice_release_restart.fail(self.api.runtime_dir, request_id, "response_or_queue_failed")
+            raise
 
     def _bearer_token(
         self,
@@ -745,11 +909,31 @@ class RequestHandler(
             1,
         )[0].rstrip("/")
 
+        if path.startswith(voice_tool_api.PREFIX):
+            voice_tool_api.handle_post(self, path)
+            return
+
+        if path == "/voice-settings":
+            voice_settings_web.handle_save(self)
+            return
+
+        if path == "/voice-settings/chat":
+            voice_settings_web.handle_chat(self)
+            return
+
+        if path == "/voice-settings/control":
+            voice_settings_web.handle_control(self)
+            return
+
         if path == "/activity/heartbeat":
             if not self._require_auth():
                 return
 
-            self.api.activity.mediahub_heartbeat()
+            try:
+                self.api.activity.mediahub_heartbeat()
+            except LifecycleUnavailable as exc:
+                self._send_json(503, {"error": "node_busy", "detail": str(exc)})
+                return
 
             self._send_json(
                 200,
@@ -793,10 +977,10 @@ class RequestHandler(
                 )
                 return
 
-            self._send_json(
-                200,
-                result,
-            )
+            if result.get("restart_required") is True:
+                self._send_voice_restart_response(result)
+            else:
+                self._send_json(200, result)
             return
 
         if path.startswith("/plugins/plan/") and path.endswith("/confirm"):
@@ -808,7 +992,13 @@ class RequestHandler(
                 return
             try:
                 result = self.api.confirm_install_plan(
-                    plan_id, self.headers.get("X-Plugin-SHA256", "")
+                    plan_id,
+                    self.headers.get("X-Plugin-SHA256", ""),
+                    **(
+                        {"voice_license_ack": self.headers.get("X-Voice-License-Ack")}
+                        if self.headers.get("X-Voice-License-Ack")
+                        else {}
+                    ),
                 )
             except PluginInstallError as error:
                 self._send_json(400, {"error": "plan_confirmation_failed", "detail": str(error)})
@@ -816,7 +1006,10 @@ class RequestHandler(
             except OSError as error:
                 self._send_json(500, {"error": "plugin_io_error", "detail": str(error)})
                 return
-            self._send_json(201, result)
+            if result.get("restart_required") is True:
+                self._send_voice_restart_response(result)
+            else:
+                self._send_json(201, result)
             return
 
         if path == "/plugins/install":
@@ -1124,6 +1317,9 @@ class RequestHandler(
 
             try:
                 job = self.api.dispatcher.execute(job_id)
+            except LifecycleUnavailable as exc:
+                self._send_json(503, {"error": "node_busy", "detail": str(exc)})
+                return
             except KeyError:
                 self._send_json(
                     404,
@@ -1275,6 +1471,29 @@ class RequestHandler(
             "?",
             1,
         )[0].rstrip("/")
+
+        if path == "/plugins/voice/restart-status":
+            if not self._require_auth():
+                return
+            import os
+
+            self._send_json(
+                200,
+                {
+                    **voice_release_restart.status(self.api.runtime_dir),
+                    "node_id": self.api.identity["node_id"],
+                    "pid": os.getpid(),
+                },
+            )
+            return
+
+        if path.startswith(voice_tool_api.PREFIX):
+            voice_tool_api.handle_get(self, path)
+            return
+
+        if path in ("/voice-settings", "/voice-settings/live"):
+            voice_settings_web.handle_get(self, live=path.endswith("/live"))
+            return
 
         if path == "/status":
             self._send_status_page()
@@ -1541,6 +1760,7 @@ class RequestHandler(
         if node_state == "sleeping":
             sleep_text = "Aktiv"
 
+        voice_settings_link = voice_settings_web.status_link(self)
         html = f"""<!doctype html>
 <html lang="de">
 <head>
@@ -1786,6 +2006,7 @@ h1 {{
         <div class="plugin-status-title">Interaktions-KI Webserver</div>
         {web_status_html}
     </section>
+    {voice_settings_link}
     <div class="footer">
         Lokale Statusseite · API-Token wird nicht angezeigt.
     </div>
@@ -1885,7 +2106,9 @@ def run_server(
         print()
         print("Compute-Node API wird beendet.")
     finally:
-        api.activity.stop_watcher()
-        api.interaktions_ki_web.stop()
-        api.plugin_loader.shutdown_all()
-        server.server_close()
+        try:
+            errors = api.shutdown_plugins()
+            if errors:
+                print("Plugin shutdown errors:", errors)
+        finally:
+            server.server_close()

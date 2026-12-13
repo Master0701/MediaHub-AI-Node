@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from typing import Any
 
+from windows_compute_node.hardware.resource_manager import ResourceUnavailable
 from windows_compute_node.jobs.input_cleanup import (
     JobInputCleanup,
 )
@@ -23,22 +25,20 @@ class JobDispatcher:
         workers: WorkerRegistry,
         runtime_dir,
         activity=None,
+        resource_manager=None,
     ) -> None:
         self.jobs = jobs
         self.workers = workers
         self.activity = activity
-        self.input_cleanup = JobInputCleanup(
-            runtime_dir
-        )
+        self.resource_manager = resource_manager
+        self.input_cleanup = JobInputCleanup(runtime_dir)
 
     def _cleanup_input(
         self,
         job_id: str,
     ) -> None:
         try:
-            self.input_cleanup.cleanup_job(
-                job_id
-            )
+            self.input_cleanup.cleanup_job(job_id)
         except OSError:
             # Cleanup-Probleme duerfen das eigentliche
             # Worker-Ergebnis nicht zerstoeren.
@@ -48,6 +48,17 @@ class JobDispatcher:
         self,
         job_id: str,
     ) -> dict[str, Any]:
+        # Acquire lifecycle protection before looking up the worker. A reload
+        # must not retire that worker while this request is in flight.
+        if self.activity is None:
+            return self._execute(job_id)
+        self.activity.begin_job()
+        try:
+            return self._execute(job_id)
+        finally:
+            self.activity.end_job()
+
+    def _execute(self, job_id: str) -> dict[str, Any]:
         job = self.jobs.get(job_id)
 
         if job is None:
@@ -60,9 +71,7 @@ class JobDispatcher:
         if job["status"] != "queued":
             return job
 
-        worker = self.workers.find_for_job(
-            job["job_type"]
-        )
+        worker = self.workers.find_for_job(job["job_type"])
 
         if worker is None:
             failed_job = self.jobs.set_status(
@@ -87,55 +96,39 @@ class JobDispatcher:
             "running",
         )
 
-        activity_started = False
-
         try:
-            if self.activity is not None:
-                self.activity.begin_job()
-                activity_started = True
-
-            result = handler(
-                {
-                    "job_id": job_id,
-                    "job_type": job[
-                        "job_type"
-                    ],
-                    "payload": job[
-                        "payload"
-                    ],
-                    "execution": job[
-                        "execution"
-                    ],
-                }
-            )
+            request = {
+                "job_id": job_id,
+                "job_type": job["job_type"],
+                "payload": job["payload"],
+                "execution": job["execution"],
+            }
+            # Only trusted worker metadata opts into admission. The worker
+            # must actually use the declared GPU and incremental budget.
+            budget = worker.get("metadata", {}).get("gpu_reservation")
+            lease = nullcontext()
+            if budget is not None:
+                if self.resource_manager is None:
+                    raise ResourceUnavailable("Resource manager unavailable")
+                lease = self.resource_manager.reserve(job_id, budget["device_id"], budget["mib"])
+            with lease:
+                result = handler(request)
 
         except Exception as exc:
             failed_job = self.jobs.set_status(
                 job_id,
                 "failed",
-                error=(
-                    f"{type(exc).__name__}: "
-                    f"{exc}"
-                ),
+                error=(f"{type(exc).__name__}: {exc}"),
             )
 
             self._cleanup_input(job_id)
             return failed_job
 
-        finally:
-            if (
-                activity_started
-                and self.activity is not None
-            ):
-                self.activity.end_job()
-
         completed_job = self.jobs.set_status(
             job_id,
             "completed",
             result={
-                "worker_id": worker[
-                    "worker_id"
-                ],
+                "worker_id": worker["worker_id"],
                 "output": result,
             },
         )

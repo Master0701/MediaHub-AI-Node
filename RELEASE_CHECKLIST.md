@@ -1,5 +1,7 @@
 # MediaHub-AI-Node Release-Checkliste
 
+**Versionszuordnung:** GitHub-Hauptrelease `v0.9.2`; Raspberry-Pi-/Linux-AI-Node `0.8.27`; Windows Compute Node `0.2.2`. Die drei Versionen sind unabhängig. Der letzte funktionale Pi-Stand ist 0.8.27 (22.10.2026, Commit c49ffb5c95). Die späteren Pi-Versionsanhebungen bis 0.9.1 waren reine Versionsänderungen. Das Linux-Paket wird einmal mit der wiederhergestellten Version neu gepackt; der Pi-Online-Installer bleibt unverändert. Speech- und Voice-Runtime haben jeweils die Paketversion `0.1.0`.
+
 ## Repository
 
 - [ ] Arbeitsverzeichnis geprüft
@@ -18,7 +20,7 @@
 - [ ] `python -m pytest`
 - [ ] `python -m ruff check .`
 - [ ] `python release.py`
-- [ ] Raspberry-Pi-/Linux-ZIP erstellt
+- [ ] Raspberry-Pi-/Linux-ZIP neu gebaut oder unverändert aus dem angegebenen Quellrelease übernommen und geprüft
 - [ ] SHA-256 des ZIP geprüft
 - [ ] Port 8765 geprüft
 
@@ -55,6 +57,13 @@
 - [ ] Restdaten-Eintrag "MediaHub Compute Node - gespeicherte Daten entfernen" getestet
 - [ ] späterer Restdaten-Cleanup entfernt ComputeNode-ProgramData vollständig
 - [ ] Restdaten-Cleanup entfernt seinen eigenen Windows-Uninstall-Eintrag
+
+## Speech-/Voice-Runtime
+
+- [x] 14 veröffentlichte Tools-Archive v0.1.0 mit lokalen Größen und SHA256-Pins abgeglichen (13.12.2026)
+- [ ] Endgültiger Online-Nulltest mit regulären Plugin-Paketen
+- [ ] Mikrofon-/GUI-Abnahme
+- [ ] Offene Weitergaberechte und korrespondierende Piper/eSpeak-Quellen vollständig dokumentiert
 
 ## Windows-Release-Sicherheit
 

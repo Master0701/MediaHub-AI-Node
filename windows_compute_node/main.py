@@ -18,6 +18,8 @@ from windows_compute_node.config.settings import (
 from windows_compute_node.hardware.capabilities import (
     get_capabilities,
 )
+from windows_compute_node.runtime_support import voice_release_restart
+from windows_compute_node.runtime_support import voice_restart_maintenance as voice_restart
 from windows_compute_node.service.api_server import (
     create_server,
 )
@@ -36,16 +38,9 @@ def _runtime_dir() -> Path:
     if not getattr(sys, "frozen", False):
         return Path(__file__).resolve().parent / "runtime"
 
-    executable_dir = (
-        Path(sys.executable)
-        .resolve()
-        .parent
-    )
+    executable_dir = Path(sys.executable).resolve().parent
 
-    installed_marker = (
-        executable_dir
-        / "installed.mode"
-    )
+    installed_marker = executable_dir / "installed.mode"
 
     if installed_marker.is_file():
         program_data = os.environ.get(
@@ -54,11 +49,7 @@ def _runtime_dir() -> Path:
         ).strip()
 
         if program_data:
-            return (
-                Path(program_data)
-                / "MediaHub"
-                / "ComputeNode"
-            )
+            return Path(program_data) / "MediaHub" / "ComputeNode"
 
     return executable_dir / "runtime"
 
@@ -74,15 +65,9 @@ def _resource_path(
     )
 
     if bundle_root:
-        return (
-            Path(bundle_root)
-            / relative_path
-        )
+        return Path(bundle_root) / relative_path
 
-    return (
-        Path(__file__).resolve().parent
-        / relative_path
-    )
+    return Path(__file__).resolve().parent / relative_path
 
 
 def _status_text(
@@ -108,18 +93,11 @@ def _info_text(
     accelerator_names = []
 
     for device in capabilities["accelerators"]:
-        name = str(
-            device.get("name")
-            or "Unbekannt"
-        )
+        name = str(device.get("name") or "Unbekannt")
 
         accelerator_names.append(name)
 
-    accelerators = (
-        ", ".join(accelerator_names)
-        if accelerator_names
-        else "Keine"
-    )
+    accelerators = ", ".join(accelerator_names) if accelerator_names else "Keine"
 
     return (
         "MediaHub Compute Node\n\n"
@@ -132,7 +110,6 @@ def _info_text(
         f"Beschleuniger: {accelerators}\n"
         f"API-Port: {settings['listen_port']}"
     )
-
 
 
 def _configure_logging(runtime: Path) -> Path:
@@ -151,10 +128,7 @@ def _configure_logging(runtime: Path) -> Path:
     for handler in list(root_logger.handlers):
         root_logger.removeHandler(handler)
 
-    formatter = logging.Formatter(
-        "%(asctime)s | %(levelname)s | "
-        "%(name)s | %(message)s"
-    )
+    formatter = logging.Formatter("%(asctime)s | %(levelname)s | %(name)s | %(message)s")
 
     file_handler = logging.FileHandler(
         log_path,
@@ -165,13 +139,8 @@ def _configure_logging(runtime: Path) -> Path:
 
     # Beim normalen Quellstart bleibt die Konsole zusätzlich hilfreich.
     # Eine windowed PyInstaller-EXE besitzt dagegen kein stdout/stderr.
-    if (
-        not getattr(sys, "frozen", False)
-        and sys.stderr is not None
-    ):
-        console_handler = logging.StreamHandler(
-            sys.stderr
-        )
+    if not getattr(sys, "frozen", False) and sys.stderr is not None:
+        console_handler = logging.StreamHandler(sys.stderr)
         console_handler.setFormatter(formatter)
         root_logger.addHandler(console_handler)
 
@@ -193,17 +162,17 @@ def _on_web_credentials_saved(api, settings, logger):
 
 def main() -> int:
     runtime = _runtime_dir()
-    runtime.mkdir(
-        parents=True,
-        exist_ok=True,
-    )
+    runtime.mkdir(parents=True, exist_ok=True)
+    with voice_restart.runtime_lease(runtime):
+        return _run_node(runtime)
+
+
+def _run_node(runtime: Path) -> int:
 
     os.environ["MEDIAHUB_COMPUTE_RUNTIME"] = str(runtime)
 
     log_path = _configure_logging(runtime)
-    logger = logging.getLogger(
-        "windows_compute_node"
-    )
+    logger = logging.getLogger("windows_compute_node")
 
     logger.info(
         "MediaHub Compute Node v%s startet.",
@@ -218,16 +187,21 @@ def main() -> int:
         log_path,
     )
 
-    identity = NodeIdentity(
-        runtime / "node_identity.json"
-    ).load_or_create()
+    # No API, registry or plugin worker has been constructed yet.
+    result = voice_restart.apply_at_startup(runtime)
+    if result is not None:
+        logger.info("Private Voice maintenance completed before worker startup.")
+    regular_result = voice_release_restart.apply_at_startup(runtime)
+    if regular_result is not None:
+        logger.info("Regular Voice maintenance: %s", regular_result.get("state"))
 
-    settings = NodeSettings(
-        runtime / "settings.json"
-    ).load()
+    identity = NodeIdentity(runtime / "node_identity.json").load_or_create()
+
+    settings = NodeSettings(runtime / "settings.json").load()
 
     # Select LAN HTTPS IP before starting the web bridge and tray.
     from windows_compute_node.security.web_credentials import NodeWebCredentials
+
     credentials = NodeWebCredentials(runtime / "security" / "web_credentials.json")
     if credentials.configured():
         try:
@@ -249,13 +223,9 @@ def main() -> int:
 
     capabilities = get_capabilities()
 
-    host = str(
-        settings["listen_host"]
-    )
+    host = str(settings["listen_host"])
 
-    port = int(
-        settings["listen_port"]
-    )
+    port = int(settings["listen_port"])
 
     server, api = create_server(
         runtime_dir=runtime,
@@ -281,80 +251,100 @@ def main() -> int:
 
     shutdown_lock = threading.Lock()
     shutting_down = False
+    voice_restart_stop = threading.Event()
 
-    def stop_node() -> None:
+    def stop_node(*, voice_request_id=None, regular_voice_request_id=None) -> bool:
         nonlocal shutting_down
 
         with shutdown_lock:
             if shutting_down:
-                return
+                return False
 
             shutting_down = True
+            voice_restart_stop.set()
 
-        logger.info(
-            "MediaHub Compute Node wird beendet."
-        )
+        if voice_request_id is not None or regular_voice_request_id is not None:
+            # Refuse new connections first; drain the actual activity controller
+            # and stop every plugin. Failure never grants a startup handoff.
+            server.shutdown()
+            try:
+                errors = api.shutdown_plugins()
+                if errors:
+                    raise RuntimeError(f"Plugin shutdown failed: {errors}")
+            finally:
+                server.server_close()
+            if regular_voice_request_id is not None:
+                voice_release_restart.mark_handoff(runtime, regular_voice_request_id)
+            else:
+                voice_restart.mark_handoff(runtime, voice_request_id)
+            return True
 
-        api.activity.stop_watcher()
-        api.interaktions_ki_web.stop()
-        api.plugin_loader.shutdown_all()
-        server.shutdown()
-        server.server_close()
+        logger.info("MediaHub Compute Node wird beendet.")
 
-        logger.info(
-            "Compute-Node-API beendet."
-        )
+        try:
+            errors = api.shutdown_plugins()
+            if errors:
+                logger.error("Plugin shutdown errors: %s", errors)
+        finally:
+            server.shutdown()
+            server.server_close()
 
-    def restart_node() -> None:
-        logger.info(
-            "Neustart wurde angefordert."
-        )
-        stop_node()
+        logger.info("Compute-Node-API beendet.")
+        return True
+
+    def restart_node(*, voice_request_id=None, regular_voice_request_id=None) -> None:
+        logger.info("Neustart wurde angefordert.")
+        if not stop_node(
+            voice_request_id=voice_request_id, regular_voice_request_id=regular_voice_request_id
+        ):
+            if voice_request_id is not None or regular_voice_request_id is not None:
+                raise RuntimeError("Node shutdown already in progress")
+            return
+        if getattr(sys, "frozen", False):
+            # A one-file PyInstaller restart must not reuse the dying bundle.
+            os.environ["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
         restart_current_process()
 
     tray = ComputeNodeTray(
-        icon_path=_resource_path(
-            "assets/MediaHub-Compute-Node.ico"
-        ),
+        icon_path=_resource_path("assets/MediaHub-Compute-Node.ico"),
         runtime_dir=runtime,
         version=WINDOWS_COMPUTE_NODE_VERSION,
-        node_id_provider=lambda: str(
-            api.identity["node_id"]
-        ),
+        node_id_provider=lambda: str(api.identity["node_id"]),
         status_provider=lambda: _status_text(
             identity,
             settings,
         ),
         info_provider=lambda: capabilities,
-        runtime_status_provider=lambda: (
-            api.runtime_status.snapshot(
-                api.jobs.list_jobs()
-            )
-        ),
-        pairing_code_provider=lambda: str(
-            api.pairing_code or ""
-        ),
+        runtime_status_provider=lambda: api.runtime_status.snapshot(api.jobs.list_jobs()),
+        pairing_code_provider=lambda: str(api.pairing_code or ""),
         pairing_status_provider=api.pairing.status,
         stop_callback=stop_node,
         restart_callback=restart_node,
         web_credentials_saved_callback=lambda: _on_web_credentials_saved(api, settings, logger),
-        base_url=(
-            f"http://127.0.0.1:{port}"
-        ),
+        voice_plugin_provider=lambda: api.plugin_loader.instances.get("mediahub.voice_assistant"),
+        voice_activity=api.activity,
+        base_url=(f"http://127.0.0.1:{port}"),
     )
 
     tray.show_first_run_web_setup()
     tray.check_https_firewall_with_consent()
 
     try:
-        logger.info(
-            "Tray-Oberfläche gestartet."
+        logger.info("Tray-Oberfläche gestartet.")
+        voice_restart.start_watcher(
+            runtime,
+            lambda request_id: restart_node(voice_request_id=request_id),
+            voice_restart_stop,
         )
+        voice_release_restart.start_watcher(
+            runtime,
+            lambda request_id: restart_node(regular_voice_request_id=request_id),
+            voice_restart_stop,
+        )
+        api.voice_restart_available = True
         tray.run()
     except Exception:
-        logger.exception(
-            "Unbehandelter Fehler im Windows Compute Node."
-        )
+        logger.exception("Unbehandelter Fehler im Windows Compute Node.")
         raise
     finally:
         stop_node()

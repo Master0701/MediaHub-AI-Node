@@ -24,12 +24,12 @@ class ComputePluginLoader:
         plugin_root: Path,
         workers: WorkerRegistry,
         capabilities_provider=None,
+        resource_manager=None,
     ) -> None:
+        self.resource_manager = resource_manager
         self.plugin_root = Path(plugin_root)
         self.workers = workers
-        self.capabilities_provider = (
-            capabilities_provider
-        )
+        self.capabilities_provider = capabilities_provider
 
         # Laufende Plugin-/Provider-Objekte bleiben
         # ausschließlich intern. API-Ergebnisse müssen
@@ -55,9 +55,7 @@ class ComputePluginLoader:
             try:
                 method()
             except Exception as exc:
-                errors[plugin_id] = (
-                    f"{type(exc).__name__}: {exc}"
-                )
+                errors[plugin_id] = f"{type(exc).__name__}: {exc}"
 
         return errors
 
@@ -107,11 +105,10 @@ class ComputePluginLoader:
             try:
                 close()
             except Exception as exc:
-                errors[plugin_id] = (
-                    f"{type(exc).__name__}: {exc}"
-                )
+                errors[plugin_id] = f"{type(exc).__name__}: {exc}"
 
         return errors
+
     def discover(
         self,
     ) -> list[Path]:
@@ -124,14 +121,10 @@ class ComputePluginLoader:
             if not path.is_dir():
                 continue
 
-            if (
-                path / "plugin.json"
-            ).is_file():
+            if (path / "plugin.json").is_file():
                 result.append(path)
 
-        result.sort(
-            key=lambda item: item.name.lower()
-        )
+        result.sort(key=lambda item: item.name.lower())
 
         return result
 
@@ -142,72 +135,41 @@ class ComputePluginLoader:
 
         for plugin_dir in self.discover():
             try:
-                result = self.load_plugin(
-                    plugin_dir
-                )
+                result = self.load_plugin(plugin_dir)
             except Exception as exc:
                 result = {
-                    "plugin_path": str(
-                        plugin_dir
-                    ),
+                    "plugin_path": str(plugin_dir),
                     "loaded": False,
-                    "error": (
-                        f"{type(exc).__name__}: "
-                        f"{exc}"
-                    ),
+                    "error": (f"{type(exc).__name__}: {exc}"),
                 }
 
                 try:
                     manifest = json.loads(
-                        (
-                            plugin_dir
-                            / "plugin.json"
-                        ).read_text(
-                            encoding="utf-8-sig"
-                        )
+                        (plugin_dir / "plugin.json").read_text(encoding="utf-8-sig")
                     )
 
                     if isinstance(manifest, dict):
-                        plugin_id = str(
-                            manifest.get("id")
-                            or ""
-                        ).strip()
+                        plugin_id = str(manifest.get("id") or "").strip()
 
-                        name = str(
-                            manifest.get("name")
-                            or plugin_id
-                        ).strip()
+                        name = str(manifest.get("name") or plugin_id).strip()
 
-                        version = str(
-                            manifest.get("version")
-                            or ""
-                        ).strip()
+                        version = str(manifest.get("version") or "").strip()
 
                         plugin_type = str(
-                            manifest.get("type")
-                            or manifest.get(
-                                "plugin_type"
-                            )
-                            or ""
+                            manifest.get("type") or manifest.get("plugin_type") or ""
                         ).strip()
 
                         if plugin_id:
-                            result[
-                                "plugin_id"
-                            ] = plugin_id
+                            result["plugin_id"] = plugin_id
 
                         if name:
                             result["name"] = name
 
                         if version:
-                            result[
-                                "version"
-                            ] = version
+                            result["version"] = version
 
                         if plugin_type:
-                            result[
-                                "type"
-                            ] = plugin_type
+                            result["type"] = plugin_type
 
                 except Exception:
                     pass
@@ -222,53 +184,79 @@ class ComputePluginLoader:
     ) -> dict[str, Any]:
         plugin_dir = Path(plugin_dir)
 
-        manifest_path = (
-            plugin_dir / "plugin.json"
-        )
+        manifest_path = plugin_dir / "plugin.json"
 
         if not manifest_path.is_file():
-            raise PluginLoadError(
-                "plugin.json fehlt."
-            )
+            raise PluginLoadError("plugin.json fehlt.")
 
         try:
-            manifest = json.loads(
-                manifest_path.read_text(
-                    encoding="utf-8-sig"
-                )
-            )
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
         except json.JSONDecodeError as exc:
-            raise PluginLoadError(
-                "plugin.json ist ungueltig."
-            ) from exc
+            raise PluginLoadError("plugin.json ist ungueltig.") from exc
 
         if not isinstance(manifest, dict):
-            raise PluginLoadError(
-                "Manifest muss ein Objekt sein."
+            raise PluginLoadError("Manifest muss ein Objekt sein.")
+
+        if (
+            manifest.get("id") == "mediahub.voice_assistant"
+            and manifest.get("package_stage") == "inspection_only"
+        ):
+            from windows_compute_node.runtime_support.voice_private_registration import (
+                verify_registration,
             )
+
+            try:
+                import os
+
+                configured = os.environ.get("MEDIAHUB_COMPUTE_RUNTIME")
+                if (
+                    not configured
+                    or Path(configured).resolve() != plugin_dir.resolve().parent.parent
+                ):
+                    raise ValueError("Private Voice runtime root mismatch")
+                verify_registration(plugin_dir)
+            except (OSError, ValueError, RuntimeError) as exc:
+                raise PluginLoadError("Private Voice registration not verified") from exc
+            # Prevent stale bytecode from invalidating the exact private receipt.
+            # Node nulltests also run with PYTHONDONTWRITEBYTECODE=1.
+            if not sys.dont_write_bytecode:
+                raise PluginLoadError("Private Voice candidate requires PYTHONDONTWRITEBYTECODE=1")
+
+        if (
+            manifest.get("id") == "mediahub.voice_assistant"
+            and manifest.get("package_stage") != "inspection_only"
+        ):
+            from windows_compute_node.runtime_support import (
+                voice_release_registration as voice_release,
+            )
+
+            try:
+                import os
+
+                configured = os.environ.get("MEDIAHUB_COMPUTE_RUNTIME")
+                if (
+                    not configured
+                    or Path(configured).resolve() != plugin_dir.resolve().parent.parent
+                ):
+                    raise ValueError("Voice runtime root mismatch")
+                voice_release.validate_manifest(manifest)
+                voice_release.require_prepared(plugin_dir.parent.parent)
+            except (OSError, ValueError, RuntimeError) as exc:
+                raise PluginLoadError("Regular Voice runtime not verified: " + str(exc)) from exc
 
         # Abhaengigkeiten vor Ausfuehrung von Plugin-Code pruefen.
         dependencies = manifest.get("dependencies", [])
 
         if not isinstance(dependencies, list):
-            raise PluginLoadError(
-                "Ungueltige Plugin-Abhaengigkeiten."
-            )
+            raise PluginLoadError("Ungueltige Plugin-Abhaengigkeiten.")
 
         for dependency in dependencies:
             if not isinstance(dependency, dict):
-                raise PluginLoadError(
-                    "Ungueltige Plugin-Abhaengigkeit."
-                )
+                raise PluginLoadError("Ungueltige Plugin-Abhaengigkeit.")
 
             targets = dependency.get("targets", [])
-            if (
-                not isinstance(targets, list)
-                or not all(isinstance(item, str) for item in targets)
-            ):
-                raise PluginLoadError(
-                    "Ungueltige Abhaengigkeits-Ziele."
-                )
+            if not isinstance(targets, list) or not all(isinstance(item, str) for item in targets):
+                raise PluginLoadError("Ungueltige Abhaengigkeits-Ziele.")
 
             if targets and "windows_compute" not in targets:
                 continue
@@ -281,9 +269,7 @@ class ComputePluginLoader:
                 or "/" in dependency_id
                 or "\\" in dependency_id
             ):
-                raise PluginLoadError(
-                    "Ungueltige Abhaengigkeits-ID."
-                )
+                raise PluginLoadError("Ungueltige Abhaengigkeits-ID.")
 
             dependency_dir = self.plugin_root / dependency_id
             dependency_manifest_path = dependency_dir / "plugin.json"
@@ -293,20 +279,11 @@ class ComputePluginLoader:
                 or not dependency_manifest_path.is_file()
                 or dependency_manifest_path.is_symlink()
             ):
-                raise PluginLoadError(
-                    f"Plugin-Abhaengigkeit fehlt: {dependency_id}"
-                )
+                raise PluginLoadError(f"Plugin-Abhaengigkeit fehlt: {dependency_id}")
 
             try:
-                installed = json.loads(
-                    dependency_manifest_path.read_text(
-                        encoding="utf-8-sig"
-                    )
-                )
-                if (
-                    not isinstance(installed, dict)
-                    or installed.get("id") != dependency_id
-                ):
+                installed = json.loads(dependency_manifest_path.read_text(encoding="utf-8-sig"))
+                if not isinstance(installed, dict) or installed.get("id") != dependency_id:
                     raise ValueError("Plugin-ID stimmt nicht")
 
                 minimum = dependency.get("minimum_version")
@@ -317,8 +294,7 @@ class ComputePluginLoader:
                     def version_parts(value):
                         parts = value.split(".")
                         if not parts or not all(
-                            part.isascii() and part.isdecimal()
-                            for part in parts
+                            part.isascii() and part.isdecimal() for part in parts
                         ):
                             raise ValueError("Ungueltige Version")
                         return tuple(int(part) for part in parts)
@@ -332,8 +308,7 @@ class ComputePluginLoader:
 
             except (OSError, UnicodeError, ValueError, TypeError) as exc:
                 raise PluginLoadError(
-                    f"Plugin-Abhaengigkeit {dependency_id} "
-                    "ist nicht gueltig oder zu alt."
+                    f"Plugin-Abhaengigkeit {dependency_id} ist nicht gueltig oder zu alt."
                 ) from exc
 
             if dependency_id == "mediahub.python_runtime":
@@ -348,66 +323,35 @@ class ComputePluginLoader:
                         + runtime.get("error", "Python-Runtime fehlt.")
                     )
 
-        plugin_id = str(
-            manifest.get("id")
-            or ""
-        ).strip()
+        plugin_id = str(manifest.get("id") or "").strip()
 
-        name = str(
-            manifest.get("name")
-            or plugin_id
-        ).strip()
+        name = str(manifest.get("name") or plugin_id).strip()
 
-        version = str(
-            manifest.get("version")
-            or ""
-        ).strip()
+        version = str(manifest.get("version") or "").strip()
 
-        legacy_plugin_type = str(
-            manifest.get("plugin_type")
-            or ""
-        ).strip()
+        legacy_plugin_type = str(manifest.get("plugin_type") or "").strip()
 
-        shared_plugin_type = str(
-            manifest.get("type")
-            or ""
-        ).strip()
+        shared_plugin_type = str(manifest.get("type") or "").strip()
 
-        entrypoint = str(
-            manifest.get("entrypoint")
-            or ""
-        ).strip()
+        entrypoint = str(manifest.get("entrypoint") or "").strip()
 
         if not plugin_id:
-            raise PluginLoadError(
-                "Plugin-ID fehlt."
-            )
+            raise PluginLoadError("Plugin-ID fehlt.")
 
         if not version:
-            raise PluginLoadError(
-                "Plugin-Version fehlt."
-            )
+            raise PluginLoadError("Plugin-Version fehlt.")
 
         if legacy_plugin_type:
             if legacy_plugin_type != "ai_node":
-                raise PluginLoadError(
-                    "plugin_type muss "
-                    "'ai_node' sein."
-                )
+                raise PluginLoadError("plugin_type muss 'ai_node' sein.")
         elif not shared_plugin_type:
-            raise PluginLoadError(
-                "Plugin-Typ fehlt."
-            )
+            raise PluginLoadError("Plugin-Typ fehlt.")
 
         if not entrypoint:
-            raise PluginLoadError(
-                "entrypoint fehlt."
-            )
+            raise PluginLoadError("entrypoint fehlt.")
 
         if ":" in entrypoint:
-            entry_module, entry_object = (
-                entrypoint.split(":", 1)
-            )
+            entry_module, entry_object = entrypoint.split(":", 1)
         else:
             entry_module = entrypoint
             entry_object = ""
@@ -415,71 +359,40 @@ class ComputePluginLoader:
         if entry_module.endswith(".py"):
             entry_relative = entry_module
         else:
-            entry_relative = (
-                entry_module.replace(".", "/")
-                + ".py"
-            )
+            entry_relative = entry_module.replace(".", "/") + ".py"
 
-        entry_file = (
-            plugin_dir / entry_relative
-        ).resolve()
+        entry_file = (plugin_dir / entry_relative).resolve()
 
-        plugin_root = (
-            plugin_dir.resolve()
-        )
+        plugin_root = plugin_dir.resolve()
 
         try:
-            entry_file.relative_to(
-                plugin_root
-            )
+            entry_file.relative_to(plugin_root)
         except ValueError as exc:
-            raise PluginLoadError(
-                "entrypoint liegt ausserhalb "
-                "des Plugin-Verzeichnisses."
-            ) from exc
+            raise PluginLoadError("entrypoint liegt ausserhalb des Plugin-Verzeichnisses.") from exc
 
         if not entry_file.is_file():
-            raise PluginLoadError(
-                "Entrypoint-Datei fehlt."
-            )
+            raise PluginLoadError("Entrypoint-Datei fehlt.")
 
-        module_name = (
-            "mediahub_compute_plugin_"
-            + plugin_id.replace(
-                ".",
-                "_",
-            ).replace(
-                "-",
-                "_",
-            )
+        module_name = "mediahub_compute_plugin_" + plugin_id.replace(
+            ".",
+            "_",
+        ).replace(
+            "-",
+            "_",
         )
 
-        spec = (
-            importlib.util.spec_from_file_location(
-                module_name,
-                entry_file,
-            )
+        spec = importlib.util.spec_from_file_location(
+            module_name,
+            entry_file,
         )
 
-        if (
-            spec is None
-            or spec.loader is None
-        ):
-            raise PluginLoadError(
-                "Entrypoint kann nicht "
-                "geladen werden."
-            )
+        if spec is None or spec.loader is None:
+            raise PluginLoadError("Entrypoint kann nicht geladen werden.")
 
-        module = (
-            importlib.util.module_from_spec(
-                spec
-            )
-        )
+        module = importlib.util.module_from_spec(spec)
 
         plugin_import_path = str(plugin_root)
-        path_was_present = (
-            plugin_import_path in sys.path
-        )
+        path_was_present = plugin_import_path in sys.path
 
         if not path_was_present:
             sys.path.insert(
@@ -492,18 +405,11 @@ class ComputePluginLoader:
         finally:
             if not path_was_present:
                 try:
-                    sys.path.remove(
-                        plugin_import_path
-                    )
+                    sys.path.remove(plugin_import_path)
                 except ValueError:
                     pass
 
-        before = {
-            item["worker_id"]
-            for item in (
-                self.workers.list_workers()
-            )
-        }
+        before = {item["worker_id"] for item in (self.workers.list_workers())}
 
         context = {
             "plugin_id": plugin_id,
@@ -512,17 +418,14 @@ class ComputePluginLoader:
             "plugin_path": plugin_dir,
             "workers": self.workers,
             "manifest": manifest,
-            "capabilities_provider": (
-                self.capabilities_provider
-            ),
+            "capabilities_provider": (self.capabilities_provider),
         }
 
-        if callable(
-            self.capabilities_provider
-        ):
-            context["capabilities"] = (
-                self.capabilities_provider()
-            )
+        if self.resource_manager is not None:
+            context["resource_manager"] = self.resource_manager
+
+        if callable(self.capabilities_provider):
+            context["capabilities"] = self.capabilities_provider()
         else:
             context["capabilities"] = {}
 
@@ -536,16 +439,10 @@ class ComputePluginLoader:
             )
 
             if plugin_class is None:
-                raise PluginLoadError(
-                    "Entrypoint-Objekt fehlt: "
-                    f"{entry_object}"
-                )
+                raise PluginLoadError(f"Entrypoint-Objekt fehlt: {entry_object}")
 
             if not callable(plugin_class):
-                raise PluginLoadError(
-                    "Entrypoint-Objekt ist "
-                    "nicht aufrufbar."
-                )
+                raise PluginLoadError("Entrypoint-Objekt ist nicht aufrufbar.")
 
             plugin_instance = plugin_class()
 
@@ -565,34 +462,18 @@ class ComputePluginLoader:
             )
 
             if not callable(register):
-                raise PluginLoadError(
-                    "Entrypoint benoetigt "
-                    "register(context)."
-                )
+                raise PluginLoadError("Entrypoint benoetigt register(context).")
 
             register(context)
 
-        after = {
-            item["worker_id"]
-            for item in (
-                self.workers.list_workers()
-            )
-        }
+        after = {item["worker_id"] for item in (self.workers.list_workers())}
 
-        registered = sorted(
-            after - before
-        )
+        registered = sorted(after - before)
 
         # Provider-Plugins muessen nicht zwingend einen
         # Worker registrieren. Legacy-ai_node-Plugins schon.
-        if (
-            legacy_plugin_type == "ai_node"
-            and not registered
-        ):
-            raise PluginLoadError(
-                "Plugin hat keinen Worker "
-                "registriert."
-            )
+        if legacy_plugin_type == "ai_node" and not registered:
+            raise PluginLoadError("Plugin hat keinen Worker registriert.")
 
         result = {
             "plugin_id": plugin_id,
@@ -606,8 +487,6 @@ class ComputePluginLoader:
             result["type"] = shared_plugin_type
 
         if plugin_instance is not None:
-            self.instances[plugin_id] = (
-                plugin_instance
-            )
+            self.instances[plugin_id] = plugin_instance
 
         return result

@@ -82,8 +82,7 @@ Lizenzen und Copyright-Hinweise.
 ### Speech-to-Text
 
 Das optionale Plugin `mediahub.speech_to_text` verwendet eine eigene,
-isolierte Python-Laufzeit und installiert seine Runtime-Abhängigkeiten
-bei Bedarf über pip.
+isolierte Python-Laufzeit und verwendet versionierte, SHA256-geprüfte CPU-/GPU-Wheelarchive aus MediaHub_Tools. Kein externer Paketindex-Fallback im versionierten Speech-Pfad.
 
 Direkt deklarierte Runtime-Abhängigkeit:
 
@@ -170,3 +169,25 @@ Vor einem Release sind die **konkret gebündelten** Fremdkomponenten anhand der 
 ## Windows Compute Node: optionale Interaktions-KI
 
 Die Interaktions-KI v0.1.12 verwendet separat installierte llama.cpp-Runtime (MIT, https://github.com/ggml-org/llama.cpp), modellabhängig lizenzierte GGUF-Dateien und optional NVIDIA/CUDA mit gesonderten Lizenzbedingungen. Vor Verteilung von Runtime-Binärdateien sind die tatsächlich enthaltenen Lizenz- und Drittanbieterhinweise zu prüfen. Der Raspberry-Pi-Online-Installer bleibt unverändert.
+
+
+<!-- VA-007f.1 CENTRAL VOICE LICENSES BEGIN -->
+## Windows Compute Node: Voice Assistant (v0.2.2)
+
+Die Windows-Voice-Runtime-Hinweise werden im Repository `MediaHub-Tools / licenses/voice-runtime/catalog.json` verwaltet. Die Modellquellen stehen im Plugin-Repository unter `ai_node_plugins/voice_assistant/THIRD_PARTY_LICENSES.md`. Eigene Node- und Linux/ARM-Lizenzen bleiben unveraendert. Die technische Veröffentlichung der neun Voice-Archive ist erfolgt; eine vollständige Weitergaberechteprüfung ist nicht nachgewiesen.
+<!-- VA-007f.1 CENTRAL VOICE LICENSES END -->
+
+<!-- MEDIAHUB RELEASE LICENSES 20261212 BEGIN -->
+## Aktuelle Voice-/Speech-/Interaktions-KI-Fremdlizenzen
+
+Die Windows-Runtime-Fremdlizenzen, Originalquellen, Versionsangaben, SHA256 und Originaltexte werden zentral in [MediaHub_Tools / THIRD_PARTY_LICENSES.md](https://github.com/Master0701/MediaHub_Tools/blob/main/THIRD_PARTY_LICENSES.md) geführt. Die Originaltexte der Voice-Runtime stehen in [licenses/voice-runtime/catalog.json](https://github.com/Master0701/MediaHub_Tools/blob/main/licenses/voice-runtime/catalog.json); die Speech-Wheel-Nachweise stehen in [licenses/speech-runtime/catalog.json](https://github.com/Master0701/MediaHub_Tools/blob/main/licenses/speech-runtime/catalog.json). Fremde Runtime-Binärdateien oder Modelle erhalten durch die eigene Plugin-Lizenz keine zusätzliche Freigabe. Windows- und Raspberry-Pi-Lizenzbestände bleiben getrennt. Ungeklärte Rechte: Originalquelle und ausdrücklicher Vorbehalt. Die Tools-Archive sind technisch veröffentlicht, jedoch ohne nachgewiesene vollständige Weitergaberechte oder vollständige korrespondierende Piper/eSpeak-Quellen.
+<!-- MEDIAHUB RELEASE LICENSES 20261212 END -->
+
+### Verwaltete Speech-/Voice-Pakete (13.12.2026)
+
+- Speech Runtime CPU/GPU, Whisper tiny/small/medium: Paketversion 0.1.0.
+- Voice Runtime Piper, CUDA-Addon, Wake-Runtime und vier Modellpakete; zusätzlich Piper-Quellkandidat und Lizenzinformationsarchiv: 0.1.0.
+- Piper GPL-3.0, eSpeak-NG GPL-3.0; Vollständigkeit des korrespondierenden Quellcodes nicht nachgewiesen.
+- Jarvis high/medium: CC BY-NC-SA 4.0; weitere Wake-Modelle gemäß ihren Originalbedingungen.
+- [Gemeinsames Tools-Release](https://github.com/Master0701/MediaHub_Tools/releases/tag/mediahub-tools).
+- Originale Lizenztexte und Kataloge bleiben erforderlich; Veröffentlichung, Integrität und Lizenzstatus werden getrennt dokumentiert.

@@ -21,6 +21,7 @@ from windows_compute_node.tray.custom_menu import ComputeNodeTrayMenu
 from windows_compute_node.tray.gui_host import TkGuiHost
 from windows_compute_node.tray.info_window import ComputeNodeInfoWindow
 from windows_compute_node.tray.status_window import ComputeNodeStatusWindow
+from windows_compute_node.tray.voice_settings_window import VoiceSettingsWindow
 from windows_compute_node.tray.web_credentials_window import WebCredentialsWindow
 from windows_compute_node.tray.windows_tray_icon import MediaHubWindowsIcon
 
@@ -44,6 +45,8 @@ class ComputeNodeTray:
         restart_callback: Callable[[], None],
         base_url: str = "http://127.0.0.1:8766",
         web_credentials_saved_callback: Callable[[], None] | None = None,
+        voice_plugin_provider: Callable[[], object | None] | None = None,
+        voice_activity: object | None = None,
     ) -> None:
         self.icon_path = Path(icon_path)
         self.runtime_dir = Path(runtime_dir)
@@ -97,6 +100,12 @@ class ComputeNodeTray:
             on_saved=web_credentials_saved_callback,
         )
 
+        self._voice_window = VoiceSettingsWindow(
+            gui_host=self._gui_host,
+            profile_path=self.runtime_dir / "voice_profile.json",
+            plugin_provider=voice_plugin_provider or (lambda: None),
+            activity=voice_activity,
+        )
         self._firewall_prompted = False
         self._gui_host.register_cleanup(self._cleanup_tk_windows)
 
@@ -113,6 +122,8 @@ class ComputeNodeTray:
             exit_callback=self._exit,
             info_callback=self._show_info,
             about_callback=self._about_mediahub,
+            voice_callback=self._voice_window.show,
+            voice_available=self._voice_window.available,
         )
 
     def _cleanup_tk_windows(self) -> None:
@@ -121,6 +132,7 @@ class ComputeNodeTray:
         self._status_window._close_window()
         self._info_window._close_window()
         self._about_window._close_window()
+        self._voice_window.close()
         window = self._web_credentials_window._window
         self._web_credentials_window._window = None
         if window is not None:

@@ -1,0 +1,3 @@
+# Windows Voice Runtime – Release-Prüfung
+
+Stand 13.12.2026: Die regulären Voice-Module dürfen Bestandteil des Node-Quellcodes sein. Die neun separat veröffentlichten Voice-Archive werden anhand der Pins (Name, Größe, SHA256, URL) referenziert. Die Prüfung kontrolliert die Pins und schließt private Runtime-/Modell-/Plugin-Daten und DEV-Artefakte im Windows-Portable-ZIP aus. Fehlende technische Verfügbarkeit bzw. offene Weitergaberechte werden getrennt gemeldet; keine Rechte werden automatisch bestätigt. Download und Installation erfordern weiterhin die vorgesehenen Bestätigungen und Modellbedingungen. Das Windows-EXE wird nicht entpackt; die ZIP-Prüfung ist kein vollständiges Binary-Audit. Pi-Installer und Linux-Build bleiben unverändert.

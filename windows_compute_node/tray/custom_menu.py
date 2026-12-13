@@ -44,6 +44,8 @@ class ComputeNodeTrayMenu:
         exit_callback: Callable[[], None],
         info_callback: Callable[[], None],
         about_callback: Callable[[], None],
+        voice_callback: Callable[[], None] | None = None,
+        voice_available: Callable[[], bool] | None = None,
     ) -> None:
         self.gui_host = gui_host
         self.icon_path = Path(icon_path)
@@ -58,6 +60,8 @@ class ComputeNodeTrayMenu:
         self.exit_callback = exit_callback
         self.info_callback = info_callback
         self.about_callback = about_callback
+        self.voice_callback = voice_callback
+        self.voice_available = voice_available
 
         self._root: tk.Tk | None = None
         self._status_label: tk.Label | None = None
@@ -164,6 +168,13 @@ class ComputeNodeTrayMenu:
                 ],
                 fill=blue,
             )
+
+        elif kind == "voice":
+            draw.rounded_rectangle(
+                (p(8), p(2), p(14), p(13)), radius=p(3), outline=blue, width=line
+            )
+            draw.arc((p(5), p(6), p(17), p(17)), 0, 180, fill=fg, width=line)
+            draw.line((p(11), p(17), p(11), p(20)), fill=fg, width=line)
 
         elif kind == "exit":
             draw.arc(
@@ -489,6 +500,17 @@ class ComputeNodeTrayMenu:
                 icon="security",
                 callback=self.web_credentials_callback,
             )
+            if (
+                self.voice_callback is not None
+                and self.voice_available is not None
+                and self.voice_available()
+            ):
+                self._menu_row(
+                    outer,
+                    text="Sprachassistent / Jarvis",
+                    icon="voice",
+                    callback=self.voice_callback,
+                )
             self._divider(outer)
 
             self._menu_row(

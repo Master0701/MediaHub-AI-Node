@@ -1,5 +1,11 @@
 # MediaHub-AI-Node
 
+**Versionszuordnung:** GitHub-Hauptrelease `v0.9.2`; Raspberry-Pi-/Linux-AI-Node `0.8.27`; Windows Compute Node `0.2.2`. Die drei Versionen sind unabhängig. Der letzte funktionale Pi-Stand ist 0.8.27 (22.10.2026, Commit c49ffb5c95). Die späteren Pi-Versionsanhebungen bis 0.9.1 waren reine Versionsänderungen. Das Linux-Paket wird einmal mit der wiederhergestellten Version neu gepackt; der Pi-Online-Installer bleibt unverändert. Speech- und Voice-Runtime haben jeweils die Paketversion `0.1.0`.
+
+> Release-Vorbereitung vom 12.12.2026. Zielversionen; noch kein veröffentlichter Stand. Freigabe und endgültige Builds über die bestehenden Release-Assistenten. Keine Aussage über abgeschlossene Weitergaberechte oder einen bestandenen Online-Nulltest.
+
+**Zielstand:** AI-Node 0.8.27 / Windows Compute Node 0.2.2. Der Raspberry-Pi-Online-Installer bleibt unverändert.
+
 **MediaHub-AI-Node** ist ein optionaler lokaler KI-, Wissens- und Medienanalyse-Knoten für Raspberry Pi und andere Linux-Systeme.
 
 > **Projektstatus:** funktionsfähige Entwicklungsfassung
@@ -164,10 +170,9 @@ Hauptprogramm getrennte Python-Runtime verwenden.
 
 Aktueller Runtime-Stand:
 
-- Python 3.12.10 Embedded x64
-- Download ausschließlich von `python.org`
-- Integritätsprüfung über fest hinterlegte SHA-256-Prüfsumme
-- pip-Bootstrap ausschließlich über HTTPS von `bootstrap.pypa.io`
+- Verwaltetes privates CPython 3.12.10 x64 (astral-sh/python-build-standalone); ältere Embedded-Installationen sind getrennt zu betrachten.
+- Versionierte Speech-Runtime-Archive und Whisper tiny/small/medium aus [MediaHub_Tools](https://github.com/Master0701/MediaHub_Tools/releases/tag/mediahub-tools).
+- Integritätsprüfung anhand fest hinterlegter Größen und SHA256; kein externer Paketindex-Fallback für die versionierten Speech-Pakete.
 - Speech-Engine: `faster-whisper`
 - CPU- und GPU-Ausführung
 - automatische Accelerator-Auswahl
@@ -204,10 +209,50 @@ Ein gemeinsames GitHub-Release kann beispielsweise enthalten:
 - MediaHub-AI-Node `v0.8.x`
 - MediaHub Compute Node für Windows `v0.1.x`
 
-## Interaktions-KI im Windows Compute Node (v0.2.0 – vorbereitet)
+## Interaktions-KI im Windows Compute Node
 
 Das optionale Plugin `mediahub.interaktions_ki` v0.1.12 stellt lokale Chat-Inferenz mit llama.cpp/GGUF bereit. Die Windows-Node-API läuft standardmäßig auf Port 8766; die Interaktions-KI-Weboberfläche nutzt lokal HTTP auf Port 8768 und nach Einrichtung der Web-Zugangsdaten im Heimnetz HTTPS auf Port 8769. Die Node kann die private IPv4-Adresse automatisch anhand der Standardroute erkennen und ein eigenes TLS-Zertifikat erzeugen. Der HTTPS-Zugriff ist passwortgeschützt. CPU- und CUDA-Inferenz sowie die Web-Authentifizierung wurden am 17.11.2026 im Nulltest nachgewiesen.
 
 Die Interaktions-KI wird als separates `.mhaiplugin` installiert, nicht fest in die EXE integriert. Die lokale Modell-/Runtime-Installation benötigt vorher bereitgestellte, SHA256-geprüfte Archive und eine ausdrückliche Bestätigung. Eine automatische Installation fremder Software allein durch den Chat findet nicht statt.
 
-**Versionshinweis:** v0.2.0 ist derzeit nur für den nächsten Windows-Build vorbereitet; die bestandenen Nulltests verwendeten noch die v0.1.6-EXE. Siehe [Release-Vorbereitung](RELEASE_NOTES_PENDING.md) und [Drittanbieter-Lizenzen](THIRD_PARTY_LICENSES.md).
+**Versionshinweis:** Zielstand Windows Compute Node 0.2.2. Frühere Nulltests mit v0.1.6 sind historische Nachweise; aktuelle Testergebnisse und offene Prüfungen siehe [Release-Notizen](RELEASE_NOTES.md) und [Drittanbieter-Lizenzen](THIRD_PARTY_LICENSES.md).
+
+
+## Release-Stand v0.9.2
+
+## Raspberry-Pi-/Linux-AI-Node 0.8.27
+
+- Letzte funktionale Änderung: plattformabhängige Plugin-Abhängigkeiten am 22.10.2026 ([Commit c49ffb5c95](https://github.com/Master0701/MediaHub-AI-Node/commit/c49ffb5c95)). Einmaliger Paketbau mit korrigierter Version 0.8.27, da kein veröffentlichtes Originalpaket v0.8.27 verfügbar ist. Kein neuer Pi-Funktionsumfang. Die Paketliste enthält jetzt auch das bereits benötigte Modul `shared/node_activity.py`. Bereits installierte Nodes mit Versionsanzeige 0.9.1 müssen nicht zwangsweise herabgestuft werden.
+
+## Windows Compute Node 0.2.2
+
+- Separater Windows-Node mit verwalteter Sprach-Runtime und optionaler Voice-Assistant-Anbindung.
+- Kontrollierte Installationsplanung, Aktivierung und Deaktivierung über den vorhandenen Plugin-Assistenten; Authentifizierung und Paketprüfsummen beibehalten.
+- Automatische Neustarts mit einmaligem Wartungsauftrag, Erhalt der Node-Identität und erneuter Worker-Registrierung.
+- Bestehende LAN-HTTPS-Schnittstelle, getrennte Plugin-Pakete und Windows-Installationswege beibehalten.
+- Wiederhergestellte GLiNER-/SmolVLM2-Bezugspunkte erhalten; endgültiges Windows-Paket neu bauen.
+
+> Release-Vorbereitung vom 12.12.2026. Zielversionen; noch kein veröffentlichter Stand. Freigabe und endgültige Builds über die bestehenden Release-Assistenten. Keine Aussage über abgeschlossene Weitergaberechte oder einen bestandenen Online-Nulltest.
+
+## Test- und Freigabestand
+
+- 12.12.2026: lokaler Nulltest v1.0.38, Speech-to-Text CPU/CUDA, Interaktions-KI CPU/CUDA, Voice Assistant CPU/CUDA mit WAV-Sprachdialog, GPU-Backend-Wechsel Whisper/llama.cpp und zwei echte CPU-Node-Neustarts: acht Prüfergebnisse PASS.
+- Separater lokaler Durchlauf: SmolVLM2 CPU/CUDA PASS; GLiNER CPU/CUDA Installationsbestätigung fehlgeschlagen. Die GLiNER- und SmolVLM2-Originalquellen wurden anschließend wiederhergestellt (PASS_SOURCE_RESTORE). Die vorhandenen Testpakete stammen noch von vor der Wiederherstellung.
+- Pauschale Voice-Namenssperre im Plugin-Release-Assistenten entfernt (PASS_VOICE_NAME_BLOCK_REMOVED). Lizenzprüfung und Ausschluss echter DEV-Artefakte bleiben erhalten.
+- Kein öffentlicher Online-Nulltest, keine abschließende Abnahme der neuen Release-Binaries, kein Nachweis einer vollständigen Mikrofon-/GUI-Abnahme.
+
+## Reguläre GitHub-Quellen
+
+- [MediaHub](https://github.com/Master0701/MediaHub/releases)
+- [MediaHub_Plugins](https://github.com/Master0701/MediaHub_Plugins/releases)
+- [MediaHub-AI-Node](https://github.com/Master0701/MediaHub-AI-Node/releases)
+- [MediaHub_Tools](https://github.com/Master0701/MediaHub_Tools/releases)
+
+## Integrationsstand 13.12.2026
+
+- Windows Compute Node 0.2.2: versionierte Sprachruntime-Pins und einmalige reguläre Installations-/Deinstallationsübergabe mit HTTP 202, authentifiziertem Status und Neustart vorbereitet. Die 14 Speech-/Voice-Archive (v0.1.0) sind seit 13.12.2026 im gemeinsamen Tools-Release veröffentlicht; Dateinamen, Größen und SHA256 stimmen mit den Node-Pins überein. Technische Download-Anbindung ist vorbereitet, Weitergaberechte und vollständige korrespondierende Piper/eSpeak-Quellen bleiben ungeklärt. Modellbedingungen und Installationsbestätigung bleiben erforderlich. Die endgültige Windows-Abnahme und der Online-Nulltest stehen aus.
+
+
+## Gemeinsames Release erstellen
+
+Unter Windows im Repository: `python -B release_node.py --tag v0.9.2 --yes`. Der vorhandene Assistent prüft, baut und veröffentlicht über Git und GitHub Actions. Der Tag bezeichnet das gemeinsame Release. `release_versions.py` verwaltet den Tag und optional den Quelltag für ein unverändertes Linux-Paket; `app/version.py` und `windows_compute_node/version.py` verwalten die separaten Produktversionen. Bei einem neuen Linux-Build `LINUX_REUSE_TAG = None` setzen.

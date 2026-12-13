@@ -21,6 +21,7 @@ PROJECT_NAME = "MediaHub-AI-Node"
 
 INCLUDED = (
     "app",
+    "shared",
     "docs",
     "examples",
     "licenses",

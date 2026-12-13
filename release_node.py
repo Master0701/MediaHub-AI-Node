@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from release_versions import LINUX_REUSE_TAG, RELEASE_TAG
+
 ROOT = Path(__file__).resolve().parent
 
 PENDING = ROOT / "RELEASE_NOTES_PENDING.md"
@@ -16,22 +18,13 @@ AI_VERSION_FILE = ROOT / "app" / "version.py"
 WINDOWS_VERSION_FILE = ROOT / "windows_compute_node" / "version.py"
 
 LINUX_RELEASE_SCRIPT = ROOT / "release.py"
-WINDOWS_BUILD_SCRIPT = (
-    ROOT
-    / "windows_compute_node"
-    / "build_tools"
-    / "build_windows.py"
-)
-WINDOWS_INSTALLER_SCRIPT = (
-    ROOT
-    / "windows_compute_node"
-    / "build_tools"
-    / "build_installer.py"
-)
+WINDOWS_BUILD_SCRIPT = ROOT / "windows_compute_node" / "build_tools" / "build_windows.py"
+WINDOWS_INSTALLER_SCRIPT = ROOT / "windows_compute_node" / "build_tools" / "build_installer.py"
 
 ALLOWED_RELEASE_FILES = {
     ".gitignore",
     "CHANGELOG.md",
+    "DEVELOPMENT_STATUS.md",
     "LICENSE",
     "README.md",
     "RELEASE_CHECKLIST.md",
@@ -46,6 +39,7 @@ ALLOWED_RELEASE_FILES = {
     "release_node.cmd",
     "release_node.ps1",
     "release_node.py",
+    "release_versions.py",
     "requirements.txt",
     "requirements-dev.txt",
 }
@@ -107,9 +101,7 @@ def read_python_constant(
     constant_name: str,
 ) -> str:
     if not path.is_file():
-        raise ReleaseError(
-            f"Versionsdatei fehlt: {path.relative_to(ROOT)}"
-        )
+        raise ReleaseError(f"Versionsdatei fehlt: {path.relative_to(ROOT)}")
 
     namespace: dict[str, object] = {}
 
@@ -128,17 +120,12 @@ def read_python_constant(
     value = namespace.get(constant_name)
 
     if not isinstance(value, str):
-        raise ReleaseError(
-            f"{constant_name} fehlt in "
-            f"{path.relative_to(ROOT)}."
-        )
+        raise ReleaseError(f"{constant_name} fehlt in {path.relative_to(ROOT)}.")
 
     value = value.strip()
 
     if not value:
-        raise ReleaseError(
-            f"{constant_name} ist leer."
-        )
+        raise ReleaseError(f"{constant_name} ist leer.")
 
     return value
 
@@ -181,10 +168,7 @@ def create_pending_release_notes(
     )
 
     print("")
-    print(
-        "[VORBEREITET] RELEASE_NOTES_PENDING.md "
-        "wurde neu erstellt."
-    )
+    print("[VORBEREITET] RELEASE_NOTES_PENDING.md wurde neu erstellt.")
     print("")
     print(content)
 
@@ -216,7 +200,7 @@ def infer_tag(
         if match:
             return "v" + match.group(1)
 
-    return "v" + ai_version
+    return RELEASE_TAG
 
 
 def validate_release_notes(
@@ -226,29 +210,21 @@ def validate_release_notes(
     windows_version: str,
 ) -> None:
     if not text.strip():
-        raise ReleaseError(
-            "RELEASE_NOTES_PENDING.md ist leer."
-        )
+        raise ReleaseError("RELEASE_NOTES_PENDING.md ist leer.")
 
     if "\ufffd" in text:
-        raise ReleaseError(
-            "RELEASE_NOTES_PENDING.md enthält "
-            "beschädigte Unicode-Zeichen."
-        )
+        raise ReleaseError("RELEASE_NOTES_PENDING.md enthält beschädigte Unicode-Zeichen.")
 
-    expected_tag = "v" + ai_version
+    expected_tag = RELEASE_TAG
 
     if tag != expected_tag:
         raise ReleaseError(
-            f"Tag {tag} stimmt nicht mit der "
-            f"AI-Node-Version {expected_tag} überein."
+            f"Tag {tag} stimmt nicht mit der Repository-Release-Version {expected_tag} überein."
         )
 
     if ai_version not in text:
         raise ReleaseError(
-            "Die aktuelle AI-Node-Version "
-            f"{ai_version} fehlt in "
-            "RELEASE_NOTES_PENDING.md."
+            f"Die aktuelle AI-Node-Version {ai_version} fehlt in RELEASE_NOTES_PENDING.md."
         )
 
     if windows_version not in text:
@@ -278,10 +254,7 @@ def is_local_backup_path(path: str) -> bool:
     return (
         normalized == "backup"
         or normalized.startswith("backup/")
-        or (
-            normalized.startswith("tests/")
-            and ".bak" in Path(normalized).name
-        )
+        or (normalized.startswith("tests/") and ".bak" in Path(normalized).name)
     )
 
 
@@ -290,12 +263,8 @@ def is_allowed_release_path(
 ) -> bool:
     normalized = normalize_status_path(path)
 
-    return (
-        normalized in ALLOWED_RELEASE_FILES
-        or any(
-            normalized.startswith(root)
-            for root in ALLOWED_RELEASE_ROOTS
-        )
+    return normalized in ALLOWED_RELEASE_FILES or any(
+        normalized.startswith(root) for root in ALLOWED_RELEASE_ROOTS
     )
 
 
@@ -347,50 +316,36 @@ def release_worktree_entries() -> list[tuple[str, str]]:
     return [
         (status, path)
         for status, path in worktree_entries()
-        if not (
-            status == "??"
-            and is_local_backup_path(path)
-        )
+        if not (status == "??" and is_local_backup_path(path))
     ]
 
 
 def ensure_no_pre_staged_changes() -> None:
     entries = worktree_entries()
 
-    staged = [
-        f"{status} {path}"
-        for status, path in entries
-        if status != "??" and status[0] != " "
-    ]
+    staged = [f"{status} {path}" for status, path in entries if status != "??" and status[0] != " "]
 
     if staged:
         raise ReleaseError(
             "Vor dem Release sind bereits Dateien "
             "im Git-Index gestagt. "
             "Der Release-Assistent übernimmt keine "
-            "vorher gestagten Änderungen:\n"
-            + "\n".join(staged)
+            "vorher gestagten Änderungen:\n" + "\n".join(staged)
         )
 
-    print(
-        "[OK] Keine vorher gestagten Änderungen vorhanden."
-    )
+    print("[OK] Keine vorher gestagten Änderungen vorhanden.")
 
 
 def validate_release_worktree() -> None:
     entries = release_worktree_entries()
 
     unexpected = [
-        f"{status} {path}"
-        for status, path in entries
-        if not is_allowed_release_path(path)
+        f"{status} {path}" for status, path in entries if not is_allowed_release_path(path)
     ]
 
     if unexpected:
         raise ReleaseError(
-            "Unerwartete Dateien im Arbeitsbaum. "
-            "Release wurde gestoppt:\n"
-            + "\n".join(unexpected)
+            "Unerwartete Dateien im Arbeitsbaum. Release wurde gestoppt:\n" + "\n".join(unexpected)
         )
 
     if entries:
@@ -398,16 +353,11 @@ def validate_release_worktree() -> None:
         print("Offene zulässige Release-Änderungen:")
 
         for status, path in entries:
-            print(
-                f"  {status} {path}"
-            )
+            print(f"  {status} {path}")
 
         return
 
-    print(
-        "[OK] Keine offenen Projektaenderungen "
-        "vor dem Release."
-    )
+    print("[OK] Keine offenen Projektaenderungen vor dem Release.")
 
 
 def ensure_branch() -> None:
@@ -419,8 +369,7 @@ def ensure_branch() -> None:
 
     if branch != "main":
         raise ReleaseError(
-            f"Release ist nur von main erlaubt. "
-            f"Aktueller Branch: {branch or '<detached>'}"
+            f"Release ist nur von main erlaubt. Aktueller Branch: {branch or '<detached>'}"
         )
 
 
@@ -447,9 +396,7 @@ def ensure_remote_is_current() -> None:
     )
 
     if local == remote:
-        print(
-            "[OK] Lokales HEAD entspricht origin/main."
-        )
+        print("[OK] Lokales HEAD entspricht origin/main.")
         return
 
     merge_base = git(
@@ -460,16 +407,11 @@ def ensure_remote_is_current() -> None:
     )
 
     if merge_base == remote:
-        print(
-            "[OK] Lokaler Branch enthält "
-            "noch nicht gepushte Änderungen."
-        )
+        print("[OK] Lokaler Branch enthält noch nicht gepushte Änderungen.")
         return
 
     raise ReleaseError(
-        "Lokaler main und origin/main sind "
-        "auseinandergelaufen. "
-        "Release wurde gestoppt."
+        "Lokaler main und origin/main sind auseinandergelaufen. Release wurde gestoppt."
     )
 
 
@@ -485,10 +427,7 @@ def run_checks(
     )
 
     if skip_tests:
-        print(
-            "[SKIP] Syntax, Tests und Ruff "
-            "wurden übersprungen."
-        )
+        print("[SKIP] Syntax, Tests und Ruff wurden übersprungen.")
         return
 
     run(
@@ -497,7 +436,7 @@ def run_checks(
         "compileall",
         "-q",
         "-x",
-        r"windows_compute_node[/\\]runtime[/\\]private_python[/\\]",
+        r"windows_compute_node[/\\]runtime[/\\]",
         "app",
         "tests",
         "windows_compute_node",
@@ -515,7 +454,7 @@ def run_checks(
         "ruff",
         "check",
         "--extend-exclude",
-        "backup",
+        "backup,windows_compute_node/runtime",
         ".",
     )
 
@@ -528,19 +467,40 @@ def run_checks(
 
 def build_all() -> None:
     print("")
-    print("===== Linux / Raspberry Pi bauen =====")
+    if LINUX_REUSE_TAG:
+        print("===== Linux / Raspberry Pi: Originalpaket übernehmen =====")
+        name = f"MediaHub-AI-Node_v{read_ai_version()}.zip"
+        RELEASE_DIR.mkdir(parents=True, exist_ok=True)
+        run(
+            "gh",
+            "release",
+            "download",
+            LINUX_REUSE_TAG,
+            "--repo",
+            "Master0701/MediaHub-AI-Node",
+            "--dir",
+            str(RELEASE_DIR),
+            "--pattern",
+            name,
+            "--pattern",
+            name + ".sha256",
+            "--clobber",
+        )
+        verify_checksum(RELEASE_DIR / name)
+    else:
+        print("===== Linux / Raspberry Pi bauen =====")
 
-    linux_command = [
-        sys.executable,
-        str(LINUX_RELEASE_SCRIPT),
-    ]
+        linux_command = [
+            sys.executable,
+            str(LINUX_RELEASE_SCRIPT),
+        ]
 
-    if SKIP_BUILD_TESTS:
-        linux_command.append("--skip-tests")
+        if SKIP_BUILD_TESTS:
+            linux_command.append("--skip-tests")
 
-    run(
-        *linux_command,
-    )
+        run(
+            *linux_command,
+        )
 
     print("")
     print("===== Windows Portable bauen =====")
@@ -566,9 +526,7 @@ def sha256_file(
 
     with path.open("rb") as handle:
         for block in iter(
-            lambda: handle.read(
-                1024 * 1024
-            ),
+            lambda: handle.read(1024 * 1024),
             b"",
         ):
             digest.update(block)
@@ -579,15 +537,10 @@ def sha256_file(
 def verify_checksum(
     artifact: Path,
 ) -> None:
-    checksum_file = Path(
-        str(artifact) + ".sha256"
-    )
+    checksum_file = Path(str(artifact) + ".sha256")
 
     if not checksum_file.is_file():
-        raise ReleaseError(
-            f"SHA256-Datei fehlt: "
-            f"{checksum_file.relative_to(ROOT)}"
-        )
+        raise ReleaseError(f"SHA256-Datei fehlt: {checksum_file.relative_to(ROOT)}")
 
     content = checksum_file.read_text(
         encoding="utf-8",
@@ -598,10 +551,7 @@ def verify_checksum(
     )
 
     if not content.startswith(expected):
-        raise ReleaseError(
-            f"SHA256 stimmt nicht für "
-            f"{artifact.name}."
-        )
+        raise ReleaseError(f"SHA256 stimmt nicht für {artifact.name}.")
 
 
 def verify_artifacts(
@@ -611,31 +561,13 @@ def verify_artifacts(
     print("")
     print("===== Release-Artefakte prüfen =====")
 
-    linux_zip = (
-        RELEASE_DIR
-        / f"MediaHub-AI-Node_v{ai_version}.zip"
-    )
+    linux_zip = RELEASE_DIR / f"MediaHub-AI-Node_v{ai_version}.zip"
 
-    windows_dir = (
-        RELEASE_DIR
-        / "windows_compute_node"
-    )
+    windows_dir = RELEASE_DIR / "windows_compute_node"
 
-    portable = (
-        windows_dir
-        / (
-            "MediaHub-Compute-Node_"
-            f"v{windows_version}_Windows_x64.zip"
-        )
-    )
+    portable = windows_dir / (f"MediaHub-Compute-Node_v{windows_version}_Windows_x64.zip")
 
-    setup = (
-        windows_dir
-        / (
-            "MediaHub-Compute-Node_Setup_"
-            f"v{windows_version}.exe"
-        )
-    )
+    setup = windows_dir / (f"MediaHub-Compute-Node_Setup_v{windows_version}.exe")
 
     artifacts = (
         linux_zip,
@@ -645,30 +577,18 @@ def verify_artifacts(
 
     for artifact in artifacts:
         if not artifact.is_file():
-            raise ReleaseError(
-                f"Release-Artefakt fehlt: "
-                f"{artifact.relative_to(ROOT)}"
-            )
+            raise ReleaseError(f"Release-Artefakt fehlt: {artifact.relative_to(ROOT)}")
 
         if artifact.stat().st_size <= 0:
-            raise ReleaseError(
-                f"Release-Artefakt ist leer: "
-                f"{artifact.relative_to(ROOT)}"
-            )
+            raise ReleaseError(f"Release-Artefakt ist leer: {artifact.relative_to(ROOT)}")
 
         verify_checksum(
             artifact,
         )
 
-        print(
-            "[OK] "
-            f"{artifact.relative_to(ROOT)}"
-        )
+        print(f"[OK] {artifact.relative_to(ROOT)}")
 
-        print(
-            "[OK] "
-            f"{Path(str(artifact) + '.sha256').relative_to(ROOT)}"
-        )
+        print(f"[OK] {Path(str(artifact) + '.sha256').relative_to(ROOT)}")
 
 
 def file_fingerprint(
@@ -686,9 +606,7 @@ def file_fingerprint(
 
     with target.open("rb") as handle:
         for block in iter(
-            lambda: handle.read(
-                1024 * 1024
-            ),
+            lambda: handle.read(1024 * 1024),
             b"",
         ):
             digest.update(block)
@@ -699,10 +617,7 @@ def file_fingerprint(
 def snapshot_release_paths(
     paths: set[str],
 ) -> dict[str, str]:
-    return {
-        path: file_fingerprint(path)
-        for path in sorted(paths)
-    }
+    return {path: file_fingerprint(path) for path in sorted(paths)}
 
 
 def ensure_initial_paths_unchanged(
@@ -722,14 +637,10 @@ def ensure_initial_paths_unchanged(
             "wurden während des Release-Laufs verändert. "
             "Möglicherweise arbeitet ein anderer Prozess "
             "oder ein anderes Fenster am Repository.\n"
-            "Release wurde aus Sicherheitsgründen gestoppt:\n"
-            + "\n".join(changed)
+            "Release wurde aus Sicherheitsgründen gestoppt:\n" + "\n".join(changed)
         )
 
-    print(
-        "[OK] Keine parallelen Änderungen an den "
-        "ursprünglichen Release-Dateien erkannt."
-    )
+    print("[OK] Keine parallelen Änderungen an den ursprünglichen Release-Dateien erkannt.")
 
 
 def stage_release_changes(
@@ -746,26 +657,18 @@ def stage_release_changes(
     )
 
     current_entries = release_worktree_entries()
-    current_paths = {
-        path
-        for _status, path in current_entries
-    }
+    current_paths = {path for _status, path in current_entries}
 
-    new_paths = sorted(
-        current_paths - initial_paths
-    )
+    new_paths = sorted(current_paths - initial_paths)
 
     if new_paths:
         raise ReleaseError(
             "Während des Release-Laufs sind neue "
             "Änderungen aufgetaucht. "
-            "Aus Sicherheitsgründen wurde gestoppt:\n"
-            + "\n".join(new_paths)
+            "Aus Sicherheitsgründen wurde gestoppt:\n" + "\n".join(new_paths)
         )
 
-    paths_to_stage = sorted(
-        initial_paths & current_paths
-    )
+    paths_to_stage = sorted(initial_paths & current_paths)
 
     if paths_to_stage:
         git(
@@ -783,17 +686,9 @@ def stage_release_changes(
         capture=True,
     )
 
-    staged = [
-        normalize_status_path(item)
-        for item in staged_output.split("\0")
-        if item.strip()
-    ]
+    staged = [normalize_status_path(item) for item in staged_output.split("\0") if item.strip()]
 
-    unexpected = [
-        path
-        for path in staged
-        if not is_allowed_release_path(path)
-    ]
+    unexpected = [path for path in staged if not is_allowed_release_path(path)]
 
     if unexpected:
         git(
@@ -804,9 +699,7 @@ def stage_release_changes(
         )
 
         raise ReleaseError(
-            "Unerwartete Dateien wurden aus dem "
-            "Release-Commit entfernt:\n"
-            + "\n".join(unexpected)
+            "Unerwartete Dateien wurden aus dem Release-Commit entfernt:\n" + "\n".join(unexpected)
         )
 
     return staged
@@ -823,19 +716,14 @@ def commit_release_changes(
     )
 
     if not staged:
-        print(
-            "Keine Quellcode- oder Release-"
-            "Änderungen zu committen."
-        )
+        print("Keine Quellcode- oder Release-Änderungen zu committen.")
         return
 
     print("")
     print("Dateien im Release-Commit:")
 
     for path in staged:
-        print(
-            f"  - {path}"
-        )
+        print(f"  - {path}")
 
     git(
         "commit",
@@ -848,21 +736,12 @@ def ensure_clean_before_publish() -> None:
     entries = release_worktree_entries()
 
     if entries:
-        details = "\n".join(
-            f"{status} {path}"
-            for status, path in entries
-        )
+        details = "\n".join(f"{status} {path}" for status, path in entries)
         raise ReleaseError(
-            "Der Release-Arbeitsbaum enthält nach dem "
-            "Commit noch Änderungen:\n"
-            + details
+            "Der Release-Arbeitsbaum enthält nach dem Commit noch Änderungen:\n" + details
         )
 
-    print(
-        "[OK] Keine offenen Release-Änderungen "
-        "nach dem Commit."
-    )
-
+    print("[OK] Keine offenen Release-Änderungen nach dem Commit.")
 
 
 def ensure_tag_is_free(
@@ -876,9 +755,7 @@ def ensure_tag_is_free(
     )
 
     if local:
-        raise ReleaseError(
-            f"Der Tag {tag} existiert lokal bereits."
-        )
+        raise ReleaseError(f"Der Tag {tag} existiert lokal bereits.")
 
     remote = git(
         "ls-remote",
@@ -889,9 +766,7 @@ def ensure_tag_is_free(
     )
 
     if remote:
-        raise ReleaseError(
-            f"Der Tag {tag} existiert auf origin bereits."
-        )
+        raise ReleaseError(f"Der Tag {tag} existiert auf origin bereits.")
 
 
 def show_release_summary(
@@ -940,10 +815,7 @@ def publish(
     )
 
     if head != remote:
-        raise ReleaseError(
-            "origin/main zeigt nach dem Push "
-            "nicht auf HEAD."
-        )
+        raise ReleaseError("origin/main zeigt nach dem Push nicht auf HEAD.")
 
     print("")
     print("===== Tag unmittelbar vor Veröffentlichung prüfen =====")
@@ -975,22 +847,13 @@ def publish(
     )
 
     if head != tagged:
-        raise ReleaseError(
-            f"Tag {tag} zeigt nicht auf HEAD."
-        )
+        raise ReleaseError(f"Tag {tag} zeigt nicht auf HEAD.")
 
-    print(
-        f"Release {tag} wurde erfolgreich "
-        "angestoßen."
-    )
+    print(f"Release {tag} wurde erfolgreich angestoßen.")
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(
-        description=(
-            "MediaHub-AI-Node Release-Assistent"
-        )
-    )
+    parser = argparse.ArgumentParser(description=("MediaHub-AI-Node Release-Assistent"))
 
     parser.add_argument(
         "--tag",
@@ -1022,16 +885,15 @@ def main() -> int:
     print("MediaHub-AI-Node Release-Assistent")
     print("=" * 68)
 
+    # Validate Voice pins and exclude private assets; document open rights separately.
+    run(sys.executable, "scripts/check_voice_release_gate.py")
     ensure_branch()
     ensure_remote_is_current()
     ensure_no_pre_staged_changes()
     validate_release_worktree()
 
     initial_entries = release_worktree_entries()
-    initial_paths = {
-        path
-        for _status, path in initial_entries
-    }
+    initial_paths = {path for _status, path in initial_entries}
 
     initial_fingerprints = snapshot_release_paths(
         initial_paths,
@@ -1043,18 +905,18 @@ def main() -> int:
     if args.tag:
         tag = args.tag
     else:
-        tag = "v" + ai_version
+        tag = RELEASE_TAG
 
     if not tag.startswith("v"):
         tag = "v" + tag
 
-    expected_tag = "v" + ai_version
+    expected_tag = RELEASE_TAG
 
     if tag != expected_tag:
         raise ReleaseError(
             f"Tag {tag} stimmt nicht mit der "
-            f"AI-Node-Version {expected_tag} überein. "
-            "Bitte zuerst app/version.py auf die "
+            f"Repository-Release-Version {expected_tag} überein. "
+            "Bitte zuerst release_versions.py auf die "
             "gewünschte Release-Version setzen."
         )
 
@@ -1082,14 +944,8 @@ def main() -> int:
 
     print("")
     print(f"AI-Node Release:        {tag}")
-    print(
-        "AI-Node Version:        "
-        f"{ai_version}"
-    )
-    print(
-        "Windows Compute Node:   "
-        f"{windows_version}"
-    )
+    print(f"AI-Node Version:        {ai_version}")
+    print(f"Windows Compute Node:   {windows_version}")
 
     run_checks(
         skip_tests=args.skip_tests,
@@ -1102,6 +958,12 @@ def main() -> int:
         windows_version,
     )
 
+    run(
+        sys.executable,
+        "scripts/check_voice_release_gate.py",
+        "--assets",
+        str(RELEASE_DIR / "windows_compute_node"),
+    )
     commit_release_changes(
         tag,
         initial_paths,
@@ -1119,24 +981,16 @@ def main() -> int:
 
     if args.no_push:
         print("")
-        print(
-            "Lokaler Release-Lauf abgeschlossen "
-            "(--no-push)."
-        )
+        print("Lokaler Release-Lauf abgeschlossen (--no-push).")
         return 0
 
     if not args.yes:
         print("")
 
-        answer = input(
-            f"Release {tag} jetzt veröffentlichen? "
-            "Zum Bestätigen RELEASE eingeben: "
-        )
+        answer = input(f"Release {tag} jetzt veröffentlichen? Zum Bestätigen RELEASE eingeben: ")
 
         if answer.strip() != "RELEASE":
-            raise ReleaseError(
-                "Veröffentlichung wurde nicht bestätigt."
-            )
+            raise ReleaseError("Veröffentlichung wurde nicht bestätigt.")
 
     publish(
         tag,
@@ -1147,21 +1001,15 @@ def main() -> int:
 
 if __name__ == "__main__":
     try:
-        raise SystemExit(
-            main()
-        )
+        raise SystemExit(main())
 
     except subprocess.CalledProcessError as exc:
         print(
-            "\nFEHLER: "
-            f"Befehl fehlgeschlagen "
-            f"({exc.returncode}).",
+            f"\nFEHLER: Befehl fehlgeschlagen ({exc.returncode}).",
             file=sys.stderr,
         )
 
-        raise SystemExit(
-            exc.returncode
-        )
+        raise SystemExit(exc.returncode)
 
     except KeyboardInterrupt:
         print(
@@ -1169,9 +1017,7 @@ if __name__ == "__main__":
             file=sys.stderr,
         )
 
-        raise SystemExit(
-            130
-        )
+        raise SystemExit(130)
 
     except Exception as exc:
         print(
@@ -1179,6 +1025,4 @@ if __name__ == "__main__":
             file=sys.stderr,
         )
 
-        raise SystemExit(
-            1
-        )
+        raise SystemExit(1)

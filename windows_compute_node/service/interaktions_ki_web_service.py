@@ -11,6 +11,7 @@ import threading
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
+from windows_compute_node.security.external_api_key import ExternalApiKey
 from windows_compute_node.security.web_credentials import NodeWebCredentials
 from windows_compute_node.service.tls_certificate import ensure_lan_certificate
 
@@ -136,7 +137,12 @@ class InteraktionsKIWebService:
             context.minimum_version = ssl.TLSVersion.TLSv1_2
             context.load_cert_chain(certfile=cert, keyfile=key)
             server = ThreadingHTTPServer(
-                (host, 8769), self.bridge.handler(lan_host=host, lan_credentials=credentials)
+                (host, 8769),
+                self.bridge.handler(
+                    lan_host=host,
+                    lan_credentials=credentials,
+                    api_key=ExternalApiKey(self.api.runtime_dir),
+                ),
             )
             server.daemon_threads = True
             server.socket = context.wrap_socket(server.socket, server_side=True)
@@ -186,5 +192,11 @@ class InteraktionsKIWebService:
         if thread is not None and thread.is_alive():
             thread.join(timeout=5)
         if bridge is not None:
+            try:
+                closer = getattr(bridge, "close_voice", None)
+                if closer is not None:
+                    closer()
+            except Exception:
+                self.error = "Lokaler Sprachbetrieb: Stopp nicht bestätigt."
             with bridge.lock:
                 bridge.db.close()
