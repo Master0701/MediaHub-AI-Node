@@ -462,7 +462,9 @@ class ComputePluginInstaller:
                 f"SmolVLM2-Modell konnte nicht bereitgestellt werden: {exc}"
             ) from exc
 
-    def _prepare_isolated_runtime(self, manifest: dict[str, Any]) -> dict[str, Any] | None:
+    def _prepare_isolated_runtime(
+        self, manifest: dict[str, Any], *, speech_profile: str = "cpu"
+    ) -> dict[str, Any] | None:
         """Provision declared Python dependencies without modifying base Python."""
         runtime = manifest.get("runtime")
         if runtime is None:
@@ -592,7 +594,7 @@ class ComputePluginInstaller:
                 else:
                     from windows_compute_node.runtime_support import speech_release_assets
 
-                    speech_pip_args = speech_release_assets.pip_arguments("cpu")
+                    speech_pip_args = speech_release_assets.pip_arguments(speech_profile)
                     speech_pip_env = {
                         key: value
                         for key, value in os.environ.items()
@@ -1120,7 +1122,14 @@ class ComputePluginInstaller:
                         f"Interaktions-KI-Runtime konnte nicht vorbereitet werden: {exc}"
                     ) from exc
             else:
-                runtime_status = self._prepare_isolated_runtime(manifest)
+                if plugin_id == "mediahub.speech_to_text":
+                    if speech_profile not in {"cpu", "cuda"}:
+                        raise PluginInstallError("Ungueltiges Speech-Installationsprofil.")
+                    runtime_status = self._prepare_isolated_runtime(
+                        manifest, speech_profile=speech_profile
+                    )
+                else:
+                    runtime_status = self._prepare_isolated_runtime(manifest)
             if plugin_id == "mediahub.speech_to_text":
                 if speech_profile not in {"cpu", "cuda"}:
                     raise PluginInstallError("Ungueltiges Speech-Installationsprofil.")

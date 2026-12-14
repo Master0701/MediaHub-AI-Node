@@ -80,6 +80,48 @@ def plugin_maintenance(method):
     return guarded
 
 
+def resolve_speech_install_profile(plugin_id: str, requested: str | None) -> str:
+    """Resolve on the target node, once, before the existing plan approval.
+
+    Missing headers from older MediaHub clients mean auto for Speech only.
+    Keep the explicit CPU/CUDA contracts and defaults of all other plugins.
+    The supported GPU families mirror Speech's unchanged execution.py.
+    """
+    speech = plugin_id == "mediahub.speech_to_text"
+    if requested is None:
+        profile = "auto" if speech else "cpu"
+    elif isinstance(requested, str):
+        profile = requested.strip().lower()
+    else:
+        raise PluginInstallError("Ungueltiges Speech-Installationsprofil.")
+    if speech and profile == "auto":
+        for accelerator in get_capabilities().get("accelerators", []):
+            if not isinstance(accelerator, dict):
+                continue
+            if accelerator.get("detected") is False or accelerator.get("available") is False:
+                continue
+            kind = str(accelerator.get("kind", "")).strip().lower()
+            if kind not in {"gpu", "integrated_gpu", "discrete_gpu"}:
+                continue
+            families = accelerator.get("backend_family")
+            if isinstance(families, str):
+                families = [families]
+            if isinstance(families, (list, tuple)):
+                supported = any(str(item).strip().lower() == "cuda" for item in families)
+            else:
+                supported = "nvidia" in str(accelerator.get("vendor", "")).strip().lower()
+            if supported:
+                return "cuda"
+        return "cpu"
+    if profile not in {"cpu", "cuda"}:
+        raise PluginInstallError("Ungueltiges Speech-Installationsprofil.")
+    if profile == "cuda" and plugin_id not in {
+        "mediahub.speech_to_text", "mediahub.voice_assistant",
+    }:
+        raise PluginInstallError("CUDA-Profil ist nur fuer Speech-to-Text oder Voice zulaessig.")
+    return profile
+
+
 class ComputeNodeAPI:
     def __init__(
         self,
@@ -342,7 +384,7 @@ class ComputeNodeAPI:
         body: bytes,
         sha256: str,
         replace: bool,
-        speech_profile: str = "cpu",
+        speech_profile: str | None = None,
         interaktions_ki_profile: str = "auto",
     ) -> dict[str, Any]:
         expected = sha256.strip().lower()
@@ -360,6 +402,7 @@ class ComputeNodeAPI:
                 package.write_bytes(body)
                 manifest = self.plugin_installer.inspect_package(package)
                 plugin_id = str(manifest["id"])
+                speech_profile = resolve_speech_install_profile(plugin_id, speech_profile)
                 if (self.plugin_installer.plugin_root / plugin_id).exists() and not replace:
                     raise PluginInstallError(
                         "Plugin ist bereits installiert; Ersetzen muss bestaetigt werden."
@@ -403,6 +446,14 @@ class ComputeNodeAPI:
                 }:
                     raise PluginInstallError(
                         "CUDA-Profil ist nur fuer Speech-to-Text oder Voice zulaessig."
+                    )
+                speech_runtime_asset = None
+                if plugin_id == "mediahub.speech_to_text":
+                    from windows_compute_node.runtime_support import speech_release_assets
+
+                    profile_key = "gpu" if speech_profile == "cuda" else "cpu"
+                    speech_runtime_asset = (
+                        speech_release_assets.PINS["wheels"][profile_key]["asset"]
                     )
                 cuda_packages = []
                 if manifest.get("id") == "mediahub.speech_to_text" and speech_profile == "cuda":
@@ -483,6 +534,7 @@ class ComputeNodeAPI:
                             speech_profile if plugin_id == "mediahub.speech_to_text" else None
                         ),
                         "speech_cuda_packages": cuda_packages,
+                        "speech_runtime_asset": speech_runtime_asset,
                         "plugin_dependencies": [
                             x
                             for x in dependencies
@@ -1106,7 +1158,7 @@ class RequestHandler(
                     body,
                     expected_sha256,
                     replace,
-                    str(self.headers.get("X-Speech-Install-Profile", "cpu")).strip().lower(),
+                    self.headers.get("X-Speech-Install-Profile"),
                     str(self.headers.get("X-Interaktions-KI-Profile", "auto")).strip().lower(),
                 )
 
