@@ -1,10 +1,10 @@
 # MediaHub-AI-Node
 
-**Versionszuordnung:** GitHub-Hauptrelease `v0.9.2`; Raspberry-Pi-/Linux-AI-Node `0.8.27`; Windows Compute Node `0.2.2`. Die drei Versionen sind unabhängig. Der letzte funktionale Pi-Stand ist 0.8.27 (22.10.2026, Commit c49ffb5c95). Die späteren Pi-Versionsanhebungen bis 0.9.1 waren reine Versionsänderungen. Das Linux-Paket wird einmal mit der wiederhergestellten Version neu gepackt; der Pi-Online-Installer bleibt unverändert. Speech- und Voice-Runtime haben jeweils die Paketversion `0.1.0`.
+**Versionszuordnung:** GitHub-Hauptrelease `v0.9.3`; Raspberry-Pi-/Linux-AI-Node `0.8.27`; Windows Compute Node `0.2.3`. Das Pi-Paket wird unverändert aus v0.9.2 übernommen. Der Pi-Online-Installer bleibt unverändert. Speech- und Voice-Runtime behalten die Paketversion `0.1.0`.
 
 > Release-Vorbereitung vom 12.12.2026. Zielversionen; noch kein veröffentlichter Stand. Freigabe und endgültige Builds über die bestehenden Release-Assistenten. Keine Aussage über abgeschlossene Weitergaberechte oder einen bestandenen Online-Nulltest.
 
-**Zielstand:** AI-Node 0.8.27 / Windows Compute Node 0.2.2. Der Raspberry-Pi-Online-Installer bleibt unverändert.
+**Zielstand:** AI-Node 0.8.27 / Windows Compute Node 0.2.3. Der Raspberry-Pi-Online-Installer bleibt unverändert.
 
 **MediaHub-AI-Node** ist ein optionaler lokaler KI-, Wissens- und Medienanalyse-Knoten für Raspberry Pi und andere Linux-Systeme.
 
@@ -215,10 +215,14 @@ Das optionale Plugin `mediahub.interaktions_ki` v0.1.12 stellt lokale Chat-Infer
 
 Die Interaktions-KI wird als separates `.mhaiplugin` installiert, nicht fest in die EXE integriert. Die lokale Modell-/Runtime-Installation benötigt vorher bereitgestellte, SHA256-geprüfte Archive und eine ausdrückliche Bestätigung. Eine automatische Installation fremder Software allein durch den Chat findet nicht statt.
 
-**Versionshinweis:** Zielstand Windows Compute Node 0.2.2. Frühere Nulltests mit v0.1.6 sind historische Nachweise; aktuelle Testergebnisse und offene Prüfungen siehe [Release-Notizen](RELEASE_NOTES.md) und [Drittanbieter-Lizenzen](THIRD_PARTY_LICENSES.md).
+**Versionshinweis:** Zielstand Windows Compute Node 0.2.3. Frühere Nulltests mit v0.1.6 sind historische Nachweise; aktuelle Testergebnisse und offene Prüfungen siehe [Release-Notizen](RELEASE_NOTES.md) und [Drittanbieter-Lizenzen](THIRD_PARTY_LICENSES.md).
 
 
-## Release-Stand v0.9.2
+## Neuer Release-Stand v0.9.3
+
+Windows Compute Node 0.2.3: Netzwerk-Jarvis-Profil, Browser-Sprachausgabe und kompatible Plugin-Versionen. Pi/Linux 0.8.27 unverändert; aktueller Teststand in [Release-Notizen](RELEASE_NOTES.md).
+
+## Historischer Release-Stand v0.9.2
 
 ## Raspberry-Pi-/Linux-AI-Node 0.8.27
 
@@ -255,4 +259,4 @@ Die Interaktions-KI wird als separates `.mhaiplugin` installiert, nicht fest in 
 
 ## Gemeinsames Release erstellen
 
-Unter Windows im Repository: `python -B release_node.py --tag v0.9.2 --yes`. Der vorhandene Assistent prüft, baut und veröffentlicht über Git und GitHub Actions. Der Tag bezeichnet das gemeinsame Release. `release_versions.py` verwaltet den Tag und optional den Quelltag für ein unverändertes Linux-Paket; `app/version.py` und `windows_compute_node/version.py` verwalten die separaten Produktversionen. Bei einem neuen Linux-Build `LINUX_REUSE_TAG = None` setzen. `PLUGIN_TEST_COMMIT` bestimmt den festen Integrations-Teststand aus MediaHub_Plugins. Der Assistent lädt diesen in ein separates temporäres Verzeichnis; beide Linux-CI-Abläufe nutzen denselben Stand. Ein unveröffentlichter fehlgeschlagener Tag kann mit `--retry-failed-tag OLD_COMMIT` nach vollständiger Prüfung wiederaufgenommen werden.
+Unter Windows im Repository: `python -B release_node.py --tag v0.9.3 --yes`. Der vorhandene Assistent prüft, baut und veröffentlicht über Git und GitHub Actions. Der Tag bezeichnet das gemeinsame Release. `release_versions.py` verwaltet den Tag und optional den Quelltag für ein unverändertes Linux-Paket; `app/version.py` und `windows_compute_node/version.py` verwalten die separaten Produktversionen. Bei einem neuen Linux-Build `LINUX_REUSE_TAG = None` setzen. `PLUGIN_TEST_COMMIT` bestimmt den festen Integrations-Teststand aus MediaHub_Plugins. Der Assistent lädt diesen in ein separates temporäres Verzeichnis; beide Linux-CI-Abläufe nutzen denselben Stand. Ein unveröffentlichter fehlgeschlagener Tag kann mit `--retry-failed-tag OLD_COMMIT` nach vollständiger Prüfung wiederaufgenommen werden.

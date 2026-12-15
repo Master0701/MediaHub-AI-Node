@@ -1,5 +1,11 @@
 # Changelog
 
+## MediaHub-AI-Node v0.9.3 – Windows Compute Node 0.2.3
+
+- Netzwerk-Jarvis: authentifizierte Profil- und Sprachschnittstelle, Browser-Piper-Ausgabe.
+- Kompatibilität mit Interaktions-KI 0.1.17 und Voice Assistant 0.1.1; Speech-CUDA-Installationskorrektur erhalten.
+- Pi 0.8.27 unverändert aus v0.9.2. Simulierte Tests bestanden; echte Windows-Abnahme offen.
+
 ## Integrationsstand 13.12.2026 (Release-Vorbereitung)
 
 - Windows Compute Node 0.2.2: versionierte Sprachruntime-Pins und einmalige reguläre Installations-/Deinstallationsübergabe mit HTTP 202, authentifiziertem Status und Neustart vorbereitet. Die 14 Speech-/Voice-Archive (v0.1.0) sind seit 13.12.2026 im gemeinsamen Tools-Release veröffentlicht; Dateinamen, Größen und SHA256 stimmen mit den Node-Pins überein. Technische Download-Anbindung ist vorbereitet, Weitergaberechte und vollständige korrespondierende Piper/eSpeak-Quellen bleiben ungeklärt. Modellbedingungen und Installationsbestätigung bleiben erforderlich. Die endgültige Windows-Abnahme und der Online-Nulltest stehen aus.
