@@ -18,11 +18,16 @@ from . import voice_models as models
 from . import voice_runtime as runtime
 
 PLUGIN = "mediahub.voice_assistant"
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 DEPENDENCIES = {
     "mediahub.python_runtime": "0.1.4",
     "mediahub.speech_to_text": "0.1.4",
-    "mediahub.interaktions_ki": "0.1.16",
+    "mediahub.interaktions_ki": "0.1.17",
+}
+# Keep regular v0.1.0 valid for maintenance/removal of an installed package.
+_RELEASE_DEPENDENCIES = {
+    "0.1.0": {**DEPENDENCIES, "mediahub.interaktions_ki": "0.1.16"},
+    VERSION: DEPENDENCIES,
 }
 TOP_FILES = {
     "plugin.json",
@@ -48,25 +53,27 @@ REQUIRED_FILES = {
 def validate_manifest(doc):
     deps = doc.get("dependencies")
     cfg = doc.get("runtime")
+    version = doc.get("version")
+    expected = _RELEASE_DEPENDENCIES.get(version) if isinstance(version, str) else None
     if (
         doc.get("id") != PLUGIN
-        or doc.get("version") != VERSION
+        or expected is None
         or doc.get("package_stage") != "release"
         or doc.get("entrypoint") != "plugin:MediaHubVoiceAssistantPlugin"
         or doc.get("targets") != ["windows_compute"]
         or doc.get("platforms") != ["windows-amd64"]
         or doc.get("enabled_by_default") is not False
         or not isinstance(deps, list)
-        or len(deps) != len(DEPENDENCIES)
+        or len(deps) != len(expected)
         or any(not isinstance(d, dict) or d.get("targets") != ["windows_compute"] for d in deps)
-        or {d.get("id"): d.get("minimum_version") for d in deps} != DEPENDENCIES
+        or {d.get("id"): d.get("minimum_version") for d in deps} != expected
         or not isinstance(cfg, dict)
         or cfg.get("isolated") is not True
         or cfg.get("installation_managed") is not True
         or cfg.get("dependencies") != []
         or cfg.get("models_bundled") is not False
     ):
-        raise ValueError("Kein regulaeres Voice-Assistant-Paket 0.1.0.")
+        raise ValueError("Kein unterstuetztes regulaeres Voice-Assistant-Paket.")
     return doc
 
 

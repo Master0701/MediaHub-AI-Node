@@ -969,6 +969,10 @@ class RequestHandler(
             voice_settings_web.handle_save(self)
             return
 
+        if path == "/voice-settings/network":
+            voice_settings_web.handle_network(self)
+            return
+
         if path == "/voice-settings/chat":
             voice_settings_web.handle_chat(self)
             return

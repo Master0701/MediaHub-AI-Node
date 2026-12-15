@@ -581,3 +581,114 @@ def handle_chat(handler):
         return _json(handler, 200, result)
     except Exception as exc:
         return _json(handler, 409, {"error": str(exc)[:500]})
+
+
+def handle_network(handler):
+    """Fixed loopback bridge; no local capture or arbitrary provider/asset selection."""
+    if not allowed(handler, write=True):
+        return _json(handler, 403, {"error": "local_origin_required"})
+    try:
+        authorized = handler.api.token_store.validate(handler._bearer_token())
+    except Exception:
+        authorized = False
+    if not authorized:
+        return _json(handler, 401, {"error": "local_bridge_token_required"})
+    plugin = plugin_for(handler)
+    if plugin is None or not callable(getattr(plugin, "network_inference", None)):
+        return _json(handler, 503, {"error": "Voice Assistant fehlt oder muss aktualisiert werden"})
+
+    def profile_response():
+        profile = plugin.local_profile_read(_profile_path(handler))
+        try:
+            devices = plugin.local_profile_devices()
+        except Exception:
+            devices = []
+        choices = device_choices(devices, form_values(profile)["microphone_name"])
+        return {"profile": profile, "groups": GROUPS, "node_microphones": choices}
+
+    try:
+        lengths = handler.headers.get_all("Content-Length") or []
+        if (
+            len(lengths) != 1
+            or handler.headers.get("Transfer-Encoding")
+            or handler.headers.get_content_type() != "application/json"
+        ):
+            raise ValueError()
+        size = int(lengths[0])
+        if not 0 < size <= 1024 * 1024:
+            raise ValueError()
+        handler.connection.settimeout(15)
+        raw = handler.rfile.read(size)
+        if len(raw) != size:
+            raise ValueError()
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError()
+        action = data.get("action")
+        if action == "profile" and set(data) == {"action"}:
+            return _json(handler, 200, profile_response())
+        if action == "save" and set(data) == {"action", "expected", "values"}:
+            expected, values = data["expected"], data["values"]
+            if not isinstance(expected, dict) or not isinstance(values, dict):
+                raise ValueError()
+            if set(values) != {row[0] for _, rows in GROUPS for row in rows}:
+                raise ValueError()
+            if values["microphone_name"] not in profile_response()["node_microphones"]:
+                raise ValueError()
+            profile = profile_from_form(expected, values)
+            plugin.local_profile_save(_profile_path(handler), profile, expected=expected)
+            return _json(handler, 200, profile_response())
+        if action == "synthesize":
+            if (
+                set(data) != {"action", "text"}
+                or not isinstance(data["text"], str)
+                or not 0 < len(data["text"]) <= 1000
+            ):
+                raise ValueError()
+        elif action == "chat":
+            messages = data.get("messages")
+            if (
+                set(data) != {"action", "messages"}
+                or not isinstance(messages, list)
+                or not 1 <= len(messages) <= 40
+            ):
+                raise ValueError()
+            if any(
+                not isinstance(m, dict)
+                or set(m) != {"role", "content"}
+                or m["role"] not in ("user", "assistant")
+                or not isinstance(m["content"], str)
+                or not 0 < len(m["content"]) <= 50000
+                for m in messages
+            ):
+                raise ValueError()
+            if messages[-1]["role"] != "user":
+                raise ValueError()
+        elif action == "transcribe":
+            if (
+                set(data) != {"action", "audio_wav_b64", "reuse_model", "vad_filter", "hotwords"}
+                or not isinstance(data["audio_wav_b64"], str)
+                or len(data["audio_wav_b64"]) > 950000
+                or type(data["reuse_model"]) is not bool
+                or type(data["vad_filter"]) is not bool
+                or not isinstance(data["hotwords"], str)
+                or len(data["hotwords"]) > 500
+            ):
+                raise ValueError()
+        else:
+            raise ValueError()
+    except (ValueError, TypeError, KeyError, OSError):
+        return _json(handler, 400, {"error": "Ungültige Jarvis-Anfrage oder Einstellungen"})
+    except RuntimeError as exc:
+        return _json(handler, 409, {"error": str(exc)[:500]})
+    try:
+        if plugin_for(handler) is not plugin:
+            raise RuntimeError("plugin_changed")
+        return _json(
+            handler, 200,
+            plugin.network_inference(
+                _profile_path(handler), action, data, activity=handler.api.activity
+            ),
+        )
+    except Exception as exc:
+        return _json(handler, 409, {"error": str(exc)[:500]})
