@@ -1,5 +1,12 @@
 # Changelog
 
+## MediaHub-AI-Node v0.9.4 – Windows Compute Node 0.2.4 (Vorbereitung)
+
+- Modellwahl mit vier Qwen3-Modellen, getrenntem V2-Manifest und bestätigtem Installationsplan.
+- Modellaktivierung mit Inferenznachweis, Rollback und sicherem Entfernen inaktiver Modelle.
+- Windows-Entwicklungsintegration und echter isolierter CPU-/CUDA-Test bestanden; Release-Paket und Online-Nulltest offen.
+- Pi/Linux 0.8.27 unverändert aus v0.9.2 übernehmen. Der Plugin-Testcommit muss vor dem Release auf den tatsächlich veröffentlichten, geprüften neuen Plugin-Commit gesetzt werden.
+
 ## MediaHub-AI-Node v0.9.3 – Windows Compute Node 0.2.3
 
 - Netzwerk-Jarvis: authentifizierte Profil- und Sprachschnittstelle, Browser-Piper-Ausgabe.

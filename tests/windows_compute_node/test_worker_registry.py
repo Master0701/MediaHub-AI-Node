@@ -153,3 +153,15 @@ def test_unregister_worker():
     ) is True
 
     assert registry.list_workers() == []
+
+
+def test_specific_worker_selection_does_not_expose_handler_in_public_api():
+    registry = WorkerRegistry()
+    for worker_id in ("other", "mediahub.interaktions_ki.worker"):
+        registry.register(worker_id=worker_id, name=worker_id, job_types=["chat"],
+                          handler=dummy_handler)
+    assert registry.find_for_job("chat")["worker_id"] == "other"
+    selected = registry.find_for_job("chat", worker_id="mediahub.interaktions_ki.worker")
+    assert selected["handler"] is dummy_handler
+    assert "handler" not in registry.get("mediahub.interaktions_ki.worker")
+    assert registry.find_for_job("chat", worker_id="missing") is None

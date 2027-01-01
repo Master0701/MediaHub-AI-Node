@@ -5,8 +5,10 @@ from __future__ import annotations
 import hashlib
 import html as html_lib
 import json
+import logging
 import re
 import shutil
+import stat
 import threading
 import time
 import uuid
@@ -67,6 +69,13 @@ from windows_compute_node.workers.registry import (
     WorkerRegistry,
 )
 
+INTERAKTIONS_MODEL_FILES = {
+    "qwen3_1_7b_q8_0": "Qwen3-1.7B-Q8_0.gguf",
+    "qwen3_4b_q4_k_m": "Qwen3-4B-Q4_K_M.gguf",
+    "qwen3_8b_q4_k_m": "Qwen3-8B-Q4_K_M.gguf",
+    "qwen3_14b_q4_k_m": "Qwen3-14B-Q4_K_M.gguf",
+}
+
 
 def plugin_maintenance(method):
     @wraps(method)
@@ -116,7 +125,8 @@ def resolve_speech_install_profile(plugin_id: str, requested: str | None) -> str
     if profile not in {"cpu", "cuda"}:
         raise PluginInstallError("Ungueltiges Speech-Installationsprofil.")
     if profile == "cuda" and plugin_id not in {
-        "mediahub.speech_to_text", "mediahub.voice_assistant",
+        "mediahub.speech_to_text",
+        "mediahub.voice_assistant",
     }:
         raise PluginInstallError("CUDA-Profil ist nur fuer Speech-to-Text oder Voice zulaessig.")
     return profile
@@ -200,6 +210,7 @@ class ComputeNodeAPI:
         try:
             self.interaktions_ki_web.stop()
             self._check_lifecycle_errors(self.plugin_loader.shutdown_all())
+            self._forget_interaktions_modules()
             workers = WorkerRegistry()
             loader = ComputePluginLoader(
                 plugin_root=self.runtime_dir / "plugins",
@@ -219,6 +230,23 @@ class ComputeNodeAPI:
             raise PluginInstallError(f"Plugin reload failed: {exc}") from exc
         self.activity.mark_reloaded()
         return self.plugin_load_results
+
+    def _forget_interaktions_modules(self) -> None:
+        """After shutdown, discard only modules belonging to the replaced LLM plugin."""
+        import importlib
+        import sys
+
+        root = (self.runtime_dir / "plugins/mediahub.interaktions_ki").resolve()
+        for name, module in list(sys.modules.items()):
+            filename = getattr(module, "__file__", None)
+            if not filename:
+                continue
+            try:
+                Path(filename).resolve().relative_to(root)
+            except (OSError, ValueError, TypeError):
+                continue
+            sys.modules.pop(name, None)
+        importlib.invalidate_caches()
 
     def shutdown_plugins(self):
         self.activity.close_and_drain()
@@ -266,12 +294,37 @@ class ComputeNodeAPI:
             "workers": self.workers.list_workers(),
         }
 
+    def _remove_install_plan_directory(self, directory: Path) -> bool:
+        """Remove only a private plan staging directory, never installed models."""
+        directory = Path(directory)
+        root = self._install_plan_dir
+        try:
+            if (
+                directory.parent != root
+                or not re.fullmatch(r"[0-9a-f]{32}", directory.name)
+                or root.is_symlink()
+                or directory.is_symlink()
+                or directory.resolve().parent != root.resolve()
+                or getattr(root.lstat(), "st_file_attributes", 0) & 1024
+                or getattr(directory.lstat(), "st_file_attributes", 0) & 1024
+            ):
+                raise ValueError("Unsicherer Installationsplan-Pfad")
+            shutil.rmtree(directory)
+            return True
+        except FileNotFoundError:
+            return not directory.exists()
+        except (OSError, ValueError) as exc:
+            logging.getLogger(__name__).warning(
+                "Installationsplan-Bereinigung fehlgeschlagen: %s: %s", directory, exc
+            )
+            return False
+
     def _cleanup_install_plans(self) -> None:
         now = time.monotonic()
         for plan_id, entry in list(self._install_plans.items()):
             if entry["expires"] <= now:
                 self._install_plans.pop(plan_id, None)
-                shutil.rmtree(entry["directory"], ignore_errors=True)
+                self._remove_install_plan_directory(entry["directory"])
 
     @staticmethod
     def _download_interaktions_ki_asset(asset: str, destination: Path) -> None:
@@ -324,14 +377,112 @@ class ComputeNodeAPI:
                 + (result.stderr or result.stdout)[-700:]
             )
 
-    def _stage_interaktions_ki_tools(self, directory: Path, profile: str) -> dict[str, Any]:
+    def _interaktions_model_inventory(self, current):
+        base = self.runtime_dir / "plugin_runtimes/interaktions_ki/models"
+        rows = []
+        for key, name in INTERAKTIONS_MODEL_FILES.items():
+            path = base / key / name
+            size = None
+            try:
+                for component in (base.parent.parent, base.parent, base, path.parent, path):
+                    info = component.lstat()
+                    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 1024:
+                        raise OSError("Umgeleiteter Modellpfad")
+                if stat.S_ISREG(info.st_mode) and info.st_size > 4:
+                    with path.open("rb") as stream:
+                        if stream.read(4) == b"GGUF":
+                            size = info.st_size
+            except OSError:
+                pass
+            rows.append(
+                {
+                    "id": key,
+                    "name": name.removesuffix(".gguf"),
+                    "present": size is not None,
+                    "size_bytes": size,
+                    "configured": key == current,
+                }
+            )
+        return rows
+
+    def interaktions_ki_model_options(self) -> dict[str, Any]:
+        path = self.runtime_dir / "plugin_runtimes/interaktions_ki/launch_config.json"
+        current = None
+        if path.is_file():
+            try:
+                for component in (self.runtime_dir, path.parent.parent, path.parent, path):
+                    info = component.lstat()
+                    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 1024:
+                        raise OSError("Umgeleitete Modellkonfiguration")
+                config = json.loads(path.read_text(encoding="utf-8-sig"))
+                if config.get("schema") == 1 and config.get("approved") is True:
+                    model_id = config.get("model_id", "qwen3_1_7b_q8_0")
+                    if (
+                        isinstance(model_id, str)
+                        and model_id in INTERAKTIONS_MODEL_FILES
+                        and config.get("model_file", INTERAKTIONS_MODEL_FILES[model_id])
+                        == INTERAKTIONS_MODEL_FILES[model_id]
+                        and config.get("profile") in ("cpu", "cuda")
+                    ):
+                        current = model_id
+            except (OSError, ValueError, TypeError, AttributeError):
+                pass
+        return {
+            "selection_required": True,
+            "configured_model": current,
+            "models": self._interaktions_model_inventory(current),
+        }
+
+    @plugin_maintenance
+    def remove_interaktions_model(self, model_id: str) -> dict[str, Any]:
+        if not isinstance(model_id, str) or model_id not in INTERAKTIONS_MODEL_FILES:
+            raise PluginInstallError("Unbekanntes Modell.")
+        with self._install_plan_lock:
+            base = self.runtime_dir / "plugin_runtimes/interaktions_ki"
+            if (
+                self._install_plans
+                or (base / "pending_model.json").exists()
+                or (base / "pending_model.json").is_symlink()
+            ):
+                raise PluginInstallError("Installationsplan oder Modellwechsel noch offen.")
+            options = self.interaktions_ki_model_options()
+            current = options["configured_model"]
+            if current is None or current == model_id:
+                raise PluginInstallError(
+                    "Aktives oder nicht eindeutig bestimmbares Modell geschuetzt."
+                )
+            path = base / "models" / model_id / INTERAKTIONS_MODEL_FILES[model_id]
+            for component in (
+                self.runtime_dir,
+                base.parent,
+                base,
+                base / "models",
+                path.parent,
+                path,
+            ):
+                info = component.lstat()
+                if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 1024:
+                    raise PluginInstallError("Umgeleiteter Modellpfad.")
+            if not stat.S_ISREG(info.st_mode):
+                raise PluginInstallError("Keine regulaere Modelldatei.")
+            path.unlink()
+            return {"removed": True, "model_id": model_id}
+
+    def _stage_interaktions_ki_tools(
+        self, directory: Path, profile: str, model_id: str | None = None
+    ) -> dict[str, Any]:
         """Create a metadata-only plan; ZIP downloads require explicit confirmation."""
         import subprocess
 
         if profile not in {"auto", "cpu", "cuda"}:
             raise PluginInstallError("Interaktions-KI-Profil muss auto, cpu oder cuda sein.")
+        model_files = INTERAKTIONS_MODEL_FILES
+        if not isinstance(model_id, str) or model_id not in model_files:
+            raise PluginInstallError("Bitte vor der Installation ein Qwen3-Modell auswaehlen.")
         manifest_file = directory / "interaktions_ki_manifest.json"
-        self._download_interaktions_ki_asset("interaktions-ki-manifest.json", manifest_file)
+        self._download_interaktions_ki_asset(
+            "interaktions-ki-models-v2-manifest.json", manifest_file
+        )
         try:
             tool_manifest = json.loads(manifest_file.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError) as exc:
@@ -358,7 +509,10 @@ class ComputeNodeAPI:
             raise PluginInstallError("CUDA angefordert, aber keine NVIDIA-GPU verfuegbar.")
         selected = "cuda" if profile == "cuda" or (profile == "auto" and has_cuda) else "cpu"
         runtime = (tool_manifest.get("runtime") or {}).get("packages", {}).get(selected)
-        model = tool_manifest.get("model")
+        models = tool_manifest.get("models")
+        model = models.get(model_id) if isinstance(models, dict) else None
+        if isinstance(model, dict) and model.get("gguf_file") != model_files[model_id]:
+            raise PluginInstallError("Modell-ID und GGUF-Datei im Manifest widersprechen sich.")
         if not isinstance(runtime, dict) or not isinstance(model, dict):
             raise PluginInstallError("Runtime-/Modell-Eintrag im Release-Manifest fehlt.")
         pinned = {}
@@ -376,7 +530,69 @@ class ComputeNodeAPI:
                 "sha256": digest,
                 "package": filename,
             }
-        return {"profile_requested": profile, "profile_selected": selected, "packages": pinned}
+            if item.get("multipart"):
+                parts = item.get("parts")
+                if not isinstance(parts, list) or not 1 <= len(parts) <= 16:
+                    raise PluginInstallError("Ungueltige Modellarchiv-Teile.")
+                checked = []
+                for index, part in enumerate(parts, 1):
+                    if (
+                        not isinstance(part, dict)
+                        or part.get("package") != filename + f".part{index:03d}"
+                        or not re.fullmatch(r"[a-f0-9]{64}", str(part.get("sha256")))
+                        or type(part.get("size")) is not int
+                        or not 0 < part["size"] <= 1_900_000_000
+                    ):
+                        raise PluginInstallError("Ungueltiger Modellarchiv-Teil.")
+                    checked.append(dict(part))
+                if sum(x["size"] for x in checked) != item.get("size"):
+                    raise PluginInstallError("Modellarchiv-Groesse stimmt nicht.")
+                pinned[name]["parts"] = checked
+            if "size" in item:
+                if type(item["size"]) is not int or not 0 < item["size"] <= 12_000_000_000:
+                    raise PluginInstallError("Ungueltige Archivgroesse.")
+                pinned[name]["size"] = item["size"]
+        return {
+            "profile_requested": profile,
+            "profile_selected": selected,
+            "model_id": model_id,
+            "packages": pinned,
+        }
+
+    def _download_interaktions_ki_package(self, item: dict[str, Any]) -> None:
+        destination = Path(item["path"])
+        try:
+            if item.get("parts"):
+                with destination.open("xb") as output:
+                    for part in item["parts"]:
+                        temporary = destination.parent / part["package"]
+                        try:
+                            self._download_interaktions_ki_asset(part["package"], temporary)
+                            with temporary.open("rb") as stream:
+                                if (
+                                    temporary.stat().st_size != part["size"]
+                                    or hashlib.file_digest(stream, "sha256").hexdigest()
+                                    != part["sha256"]
+                                ):
+                                    raise PluginInstallError(
+                                        "Interaktions-KI-Teil SHA256/Groesse falsch."
+                                    )
+                                stream.seek(0)
+                                shutil.copyfileobj(stream, output)
+                        finally:
+                            temporary.unlink(missing_ok=True)
+            else:
+                self._download_interaktions_ki_asset(item["package"], destination)
+            if "size" in item and destination.stat().st_size != item["size"]:
+                raise PluginInstallError("Interaktions-KI-Download Groesse falsch.")
+            with destination.open("rb") as handle:
+                if hashlib.file_digest(handle, "sha256").hexdigest() != item["sha256"]:
+                    raise PluginInstallError(
+                        "Interaktions-KI-Download SHA256 falsch: " + item["package"]
+                    )
+        except Exception:
+            destination.unlink(missing_ok=True)
+            raise
 
     def create_install_plan(
         self,
@@ -386,6 +602,7 @@ class ComputeNodeAPI:
         replace: bool,
         speech_profile: str | None = None,
         interaktions_ki_profile: str = "auto",
+        interaktions_ki_model: str | None = None,
     ) -> dict[str, Any]:
         expected = sha256.strip().lower()
         if not re.fullmatch(r"[0-9a-f]{64}", expected):
@@ -452,9 +669,9 @@ class ComputeNodeAPI:
                     from windows_compute_node.runtime_support import speech_release_assets
 
                     profile_key = "gpu" if speech_profile == "cuda" else "cpu"
-                    speech_runtime_asset = (
-                        speech_release_assets.PINS["wheels"][profile_key]["asset"]
-                    )
+                    speech_runtime_asset = speech_release_assets.PINS["wheels"][profile_key][
+                        "asset"
+                    ]
                 cuda_packages = []
                 if manifest.get("id") == "mediahub.speech_to_text" and speech_profile == "cuda":
                     cuda_packages = runtime.get("cuda_dependencies", [])
@@ -508,7 +725,9 @@ class ComputeNodeAPI:
                         "ready", False
                     )
                 ki_tools = (
-                    self._stage_interaktions_ki_tools(directory, interaktions_ki_profile)
+                    self._stage_interaktions_ki_tools(
+                        directory, interaktions_ki_profile, interaktions_ki_model
+                    )
                     if plugin_id == "mediahub.interaktions_ki"
                     or (
                         plugin_id == "mediahub.voice_assistant"
@@ -557,8 +776,9 @@ class ComputeNodeAPI:
                             {
                                 "profile_requested": ki_tools["profile_requested"],
                                 "profile_selected": ki_tools["profile_selected"],
+                                "model_id": ki_tools["model_id"],
                                 "packages": {
-                                    k: {"package": v["package"], "sha256": v["sha256"]}
+                                    k: {key: value for key, value in v.items() if key != "path"}
                                     for k, v in ki_tools["packages"].items()
                                 },
                             }
@@ -593,14 +813,14 @@ class ComputeNodeAPI:
                 }
                 return response
             except Exception:
-                shutil.rmtree(directory, ignore_errors=True)
+                self._remove_install_plan_directory(directory)
                 raise
 
     def cancel_install_plan(self, plan_id: str) -> dict[str, Any]:
         with self._install_plan_lock:
             entry = self._install_plans.pop(plan_id, None)
             if entry:
-                shutil.rmtree(entry["directory"], ignore_errors=True)
+                self._remove_install_plan_directory(entry["directory"])
         return {"cancelled": True}
 
     @plugin_maintenance
@@ -633,14 +853,7 @@ class ComputeNodeAPI:
                 if ki_tools:
                     # Only after approval: download both archives from the pinned release.
                     for item in ki_tools["packages"].values():
-                        destination = Path(item["path"])
-                        self._download_interaktions_ki_asset(item["package"], destination)
-                        with destination.open("rb") as handle:
-                            if hashlib.file_digest(handle, "sha256").hexdigest() != item["sha256"]:
-                                destination.unlink(missing_ok=True)
-                                raise PluginInstallError(
-                                    "Interaktions-KI-Download SHA256 falsch: " + item["package"]
-                                )
+                        self._download_interaktions_ki_package(item)
                 results = []
                 for step in entry["steps"]:
                     package = Path(step["package_path"])
@@ -711,7 +924,7 @@ class ComputeNodeAPI:
                     "plugins": self.plugin_load_results,
                 }
             finally:
-                shutil.rmtree(entry["directory"], ignore_errors=True)
+                self._remove_install_plan_directory(entry["directory"])
 
     def _ensure_managed_python_after_approval(self) -> None:
         """Provision managed Python only after the single plan confirmation."""
@@ -774,6 +987,24 @@ class ComputeNodeAPI:
 
         plugin_id = str(result.get("plugin_id") or result.get("id") or "")
 
+        model_activation = None
+        if (
+            plugin_id == "mediahub.interaktions_ki"
+            and (self.runtime_dir / "plugin_runtimes/interaktions_ki/pending_model.json").is_file()
+        ):
+            worker = self.workers.find_for_job("chat", worker_id="mediahub.interaktions_ki.worker")
+            if not worker or worker.get("worker_id") != "mediahub.interaktions_ki.worker":
+                raise PluginInstallError(
+                    "Interaktions-KI-Worker fuer Modellwechsel nicht verfuegbar."
+                )
+            activate = getattr(worker["handler"], "activate_model_under_maintenance", None)
+            if not callable(activate):
+                raise PluginInstallError("Modellwechsel-Schnittstelle fehlt.")
+            try:
+                model_activation = activate()
+            except Exception as exc:
+                raise PluginInstallError(f"Modellwechsel fehlgeschlagen: {exc}") from exc
+
         runtime_result = next(
             (
                 item
@@ -788,6 +1019,7 @@ class ComputeNodeAPI:
             "installed": True,
             "plugin": result,
             "runtime": runtime_result,
+            **({"model_activation": model_activation} if model_activation is not None else {}),
             "plugins": loaded,
             "workers": self.workers.list_workers(),
         }
@@ -1164,6 +1396,7 @@ class RequestHandler(
                     replace,
                     self.headers.get("X-Speech-Install-Profile"),
                     str(self.headers.get("X-Interaktions-KI-Profile", "auto")).strip().lower(),
+                    self.headers.get("X-Interaktions-KI-Model"),
                 )
 
             except PluginInstallError as error:
@@ -1477,6 +1710,17 @@ class RequestHandler(
             1,
         )[0].rstrip("/")
 
+        if path.startswith("/plugins/interaktions-ki/models/"):
+            if not self._require_auth():
+                return
+            try:
+                result = self.api.remove_interaktions_model(path.rsplit("/", 1)[-1])
+            except (PluginInstallError, OSError) as exc:
+                self._send_json(400, {"error": str(exc)})
+                return
+            self._send_json(200, result)
+            return
+
         if path.startswith("/plugins/plan/"):
             if not self._require_auth():
                 return
@@ -1527,6 +1771,12 @@ class RequestHandler(
             "?",
             1,
         )[0].rstrip("/")
+
+        if path == "/plugins/interaktions-ki/models":
+            if not self._require_auth():
+                return
+            self._send_json(200, self.api.interaktions_ki_model_options())
+            return
 
         if path == "/plugins/voice/restart-status":
             if not self._require_auth():

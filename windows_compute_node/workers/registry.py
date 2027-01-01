@@ -124,6 +124,8 @@ class WorkerRegistry:
     def find_for_job(
         self,
         job_type: str,
+        *,
+        worker_id: str | None = None,
     ) -> dict[str, Any] | None:
         clean_type = str(
             job_type or ""
@@ -133,6 +135,8 @@ class WorkerRegistry:
             for worker in (
                 self._workers.values()
             ):
+                if worker_id is not None and worker["worker_id"] != worker_id:
+                    continue
                 if not worker["enabled"]:
                     continue
 

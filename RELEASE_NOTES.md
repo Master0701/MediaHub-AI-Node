@@ -1,25 +1,23 @@
-# MediaHub-AI-Node v0.9.3
+# MediaHub-AI-Node v0.9.4
 
-**Versionszuordnung:** GitHub-Hauptrelease `v0.9.3`; Raspberry-Pi-/Linux-AI-Node `0.8.27`; Windows Compute Node `0.2.3`.
+**Versionszuordnung (Vorbereitung):** GitHub-Hauptrelease v0.9.4; Raspberry-Pi-/Linux-AI-Node 0.8.27; Windows Compute Node 0.2.4.
 
 ## Raspberry-Pi-/Linux-AI-Node 0.8.27
 
-- Unverändertes veröffentlichtes Linux-Paket und dessen SHA256 aus v0.9.2 übernehmen. Kein neuer Pi-Build; Online-Installer, Pi-Quellen und Pi-Version bleiben unverändert.
+- Unverändertes Linux-Paket und SHA256 aus v0.9.2 übernehmen; Pi-Online-Installer, Pi-Quellen und Pi-Version bleiben unverändert.
 
-## Windows Compute Node 0.2.3
+## Windows Compute Node 0.2.4
 
-- Authentifizierte Loopback-Anbindung des gemeinsamen Jarvis-Profils an den LAN-HTTPS-KI-Chat; Profil lesen und speichern sowie Netzwerk-Sprachaufträge an die vorhandenen Provider weiterleiten.
-- Browser-Sprachausgabe über Piper ohne Mikrofon am Home-Server; bestehende lokale Jarvis-Steuerung und ioBroker/OpenAI-kompatible API erhalten.
-- Kompatibilität mit Interaktions-KI 0.1.17 und Voice Assistant 0.1.1. Der reguläre Voice-Paketprüfer akzeptiert weiterhin den bisherigen Stand 0.1.0 mit dessen ursprünglichen Abhängigkeiten, insbesondere für die kontrollierte Entfernung.
-- Die bereits am 14.12.2026 veröffentlichte Speech-CUDA-Installationsautomatik bleibt enthalten: automatische Profilauswahl, Ergänzung fehlender CUDA-Abhängigkeiten und Statusprüfung. Keine Änderung der Speech-/Voice-Runtime-Version 0.1.0.
-
-## Release-Infrastruktur
-
-- Integrations-Testquellen aus dem tatsächlich veröffentlichten Plugin-Release v0.5.36 (exakter Tag-Commit in `release_versions.py` vor dem Node-Release festgelegt).
-- Vorhandener Release-Assistent erstellt die Windows-Portable- und Setup-Pakete samt SHA256; das unveränderte Pi-Originalpaket wird übernommen.
+- Installation von Qwen3 1.7B, 4B, 8B oder 14B über das V2-Tools-Manifest mit ausdrücklich bestätigtem Installationsplan und gewähltem CPU-/CUDA-/Auto-Profil.
+- Modellwechsel mit tatsächlichem Inferenznachweis und Wiederherstellung der vorherigen Konfiguration bei einem kontrollierten Fehler.
+- Modellinventar und gezielte Entfernung inaktiver Modelle; Schutz für aktive/unklare Konfigurationen, offene Installationspläne und umgeleitete Pfade.
+- Bestehende Chat-/Werkzeug- und Sprachschnittstellen bleiben erhalten.
+- Vorgesehene passende Plugins-Version: Interaktions-KI 0.1.18 im Plugin-Release v0.5.37. Der tatsächliche veröffentlichte Plugin-Commit muss für die Release-Integrationstests übernommen werden; der bisherige Pin bleibt bis dahin unverändert.
+- Windows-Portable- und Setup-Pakete mit SHA256 baut der bestehende Node-Release-Assistent. Diese neuen Release-Binaries wurden noch nicht gebaut.
 
 ## Test- und Freigabestand
 
-- Lokaler Entwicklungs-PC: 5 Netzwerk-Integrationstests, 27 Profiltests, 12 Node-Webeinstellungstests und 77 Chat-/API-Tests einschließlich 42 Subtests bestanden (121 Tests). Provider und WAV-Testdaten simuliert.
-- Echte Windows-/CUDA-/Browser-/Piper-Abnahme der neuen Netzwerkstrecke steht aus. Die zeitweilige Neustartsperre und der zuvor beobachtete VRAM-Fehler sind nicht separat behoben.
-- Lizenz-/Modellbedingungen und bestehende Installationsbestätigung unverändert; offene Weitergaberechte und vollständige korrespondierende Piper/eSpeak-Quellen werden nicht als geklärt ausgewiesen.
+- Entwicklungsstand unter Windows regressionsgeprüft: Node 542 Tests bestanden, 3 übersprungen; 11 Subtests (V11). Echte isolierte CPU-/CUDA-Modellprobe inklusive kontrolliertem Rollback bestanden. 14B-CUDA nicht praktisch abgenommen.
+- Neue V2-Tools-Archive am 31.12.2026 verifiziert; vollständige Online-Nullinstallation des veröffentlichten Stands steht aus.
+- Speech-/Voice-Runtime behalten Paketversion 0.1.0; technische Veröffentlichung belegt keine vollständige Rechte- oder korrespondierende Quellenfreigabe. Bestehende Installations-/Provider-Freigaben werden nicht verändert.
+- Kein Release, Push oder neuer Pi-Build in dieser Vorbereitung.
