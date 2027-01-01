@@ -1,5 +1,11 @@
 # Changelog
 
+## MediaHub-AI-Node v0.9.5 – Windows Compute Node 0.2.5
+
+- HTTPS-Paketdownloads nutzen standardmäßig ein im Windows-Build versioniertes CA-Zertifikatsbundle. Zertifikats- und Hostnamenprüfung bleiben aktiv; ausdrücklich gesetzte CA-Pfade bleiben erhalten. Automatischer Neustart erneuert den eigenen temporären Bundle-Pfad.
+- Wenn eine vorhandene Logdatei wegen Windows-Berechtigungen nicht geöffnet werden kann, schreibt die Node in ein separates benutzerspezifisches Log. Der Tray öffnet die tatsächlich verwendete Datei. Der Installer startet nach Möglichkeit unter dem ursprünglichen Benutzerkonto. Vorhandene Logdateien und Zugriffsrechte bleiben unverändert.
+- APIs, Plugins, Modelle, Paketprüfsummen und Freigabe-Flags unverändert.
+
 ## MediaHub-AI-Node v0.9.4 – Windows Compute Node 0.2.4 (Vorbereitung)
 
 - Modellwahl mit vier Qwen3-Modellen, getrenntem V2-Manifest und bestätigtem Installationsplan.

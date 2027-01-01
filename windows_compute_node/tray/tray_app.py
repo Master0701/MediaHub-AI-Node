@@ -47,9 +47,15 @@ class ComputeNodeTray:
         web_credentials_saved_callback: Callable[[], None] | None = None,
         voice_plugin_provider: Callable[[], object | None] | None = None,
         voice_activity: object | None = None,
+        log_path: Path | None = None,
     ) -> None:
         self.icon_path = Path(icon_path)
         self.runtime_dir = Path(runtime_dir)
+        self._log_path = (
+            Path(log_path)
+            if log_path is not None
+            else self.runtime_dir / "logs" / "compute-node.log"
+        )
         self.version = str(version)
         self.node_id_provider = node_id_provider
         self.status_provider = status_provider
@@ -191,7 +197,7 @@ class ComputeNodeTray:
 
     @property
     def log_path(self) -> Path:
-        return self.runtime_dir / "logs" / "compute-node.log"
+        return self._log_path
 
     def _image(self) -> Image.Image:
         return Image.open(self.icon_path).convert("RGBA")

@@ -70,7 +70,7 @@ Name: "{commonstartup}\MediaHub Compute Node"; Filename: "{app}\{#MyAppExeName}"
 [Run]
 Filename: "{cmd}"; Parameters: "/C type nul > ""{app}\installed.mode"""; Flags: runhidden waituntilterminated
 
-Filename: "{app}\{#MyAppExeName}"; Description: "MediaHub Compute Node starten"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "MediaHub Compute Node starten"; Flags: postinstall nowait skipifsilent runasoriginaluser
 
 [UninstallRun]
 Filename: "{cmd}"; Parameters: "/C taskkill /F /IM ""{#MyAppExeName}"" >nul 2>&1"; Flags: runhidden; RunOnceId: "StopComputeNode"

@@ -1,6 +1,6 @@
 """Independent repository release version and optional Linux asset reuse."""
 
-RELEASE_TAG = "v0.9.4"
+RELEASE_TAG = "v0.9.5"
 # None builds Linux from the current source; otherwise reuse the exact published package.
 LINUX_REUSE_TAG = "v0.9.2"  # Unveraendertes Linux/Pi-Paket.
 

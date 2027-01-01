@@ -20,10 +20,12 @@ from windows_compute_node.hardware.capabilities import (
 )
 from windows_compute_node.runtime_support import voice_release_restart
 from windows_compute_node.runtime_support import voice_restart_maintenance as voice_restart
+from windows_compute_node.runtime_support.download_tls import configure_download_tls
 from windows_compute_node.service.api_server import (
     create_server,
 )
 from windows_compute_node.service.lan_address import resolve_lan_host
+from windows_compute_node.service.node_logging import open_log_handler
 from windows_compute_node.tray.tray_app import (
     ComputeNodeTray,
     restart_current_process,
@@ -114,13 +116,7 @@ def _info_text(
 
 def _configure_logging(runtime: Path) -> Path:
     """Configure persistent Compute Node logging."""
-    log_dir = runtime / "logs"
-    log_dir.mkdir(
-        parents=True,
-        exist_ok=True,
-    )
-
-    log_path = log_dir / "compute-node.log"
+    file_handler, log_path = open_log_handler(runtime)
 
     root_logger = logging.getLogger()
     root_logger.setLevel(logging.INFO)
@@ -130,10 +126,6 @@ def _configure_logging(runtime: Path) -> Path:
 
     formatter = logging.Formatter("%(asctime)s | %(levelname)s | %(name)s | %(message)s")
 
-    file_handler = logging.FileHandler(
-        log_path,
-        encoding="utf-8",
-    )
     file_handler.setFormatter(formatter)
     root_logger.addHandler(file_handler)
 
@@ -186,6 +178,9 @@ def _run_node(runtime: Path) -> int:
         "Logdatei: %s",
         log_path,
     )
+
+    # Configure the verified CA bundle before any runtime or plugin download.
+    logger.info("HTTPS CA configuration: %s", configure_download_tls())
 
     # No API, registry or plugin worker has been constructed yet.
     result = voice_restart.apply_at_startup(runtime)
@@ -308,6 +303,7 @@ def _run_node(runtime: Path) -> int:
     tray = ComputeNodeTray(
         icon_path=_resource_path("assets/MediaHub-Compute-Node.ico"),
         runtime_dir=runtime,
+        log_path=log_path,
         version=WINDOWS_COMPUTE_NODE_VERSION,
         node_id_provider=lambda: str(api.identity["node_id"]),
         status_provider=lambda: _status_text(

@@ -3,3 +3,6 @@ Pillow>=11,<13
 
 # TLS certificate creation for the built-in LAN web service
 cryptography>=44,<50
+
+# Windows Node download trust bundle (independent of the Linux requirements).
+certifi==2026.11.20
