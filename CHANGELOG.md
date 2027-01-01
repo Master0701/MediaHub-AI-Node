@@ -1,5 +1,10 @@
 # Changelog
 
+## MediaHub-AI-Node v0.9.6 – Windows Compute Node 0.2.6
+
+- Automatische Auflösung fehlender Plugin-Abhängigkeiten aus offiziellen Release-Paketen mit SHA256-Prüfung wiederhergestellt.
+- Installationsbestätigung, Offline-Pakete und Voice-Schutz bleiben erhalten.
+
 ## MediaHub-AI-Node v0.9.5 – Windows Compute Node 0.2.5
 
 - HTTPS-Paketdownloads nutzen standardmäßig ein im Windows-Build versioniertes CA-Zertifikatsbundle. Zertifikats- und Hostnamenprüfung bleiben aktiv; ausdrücklich gesetzte CA-Pfade bleiben erhalten. Automatischer Neustart erneuert den eigenen temporären Bundle-Pfad.

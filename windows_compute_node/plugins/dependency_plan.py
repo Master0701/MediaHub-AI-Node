@@ -1,6 +1,7 @@
 """Resolve local .mhaiplugin dependency packages before one approved install.
 
-No network or installation occurs while constructing a plan.
+Missing packages may be resolved through a trusted release provider.
+No installation occurs during planning.
 """
 from __future__ import annotations
 
@@ -56,8 +57,10 @@ def dependencies(manifest: dict[str, Any]):
         yield name, minimum
 
 
-def resolve(installer, primary: Path, available: Path) -> list[dict[str, Any]]:
-    """Dependency-first ordered plan; uses only locally supplied packages."""
+def resolve(
+    installer, primary: Path, available: Path, *, fetch_missing=None
+) -> list[dict[str, Any]]:
+    """Dependency-first ordered plan; prefer installed and local packages."""
     catalog: dict[str, tuple[Path, dict[str, Any]]] = {}
     if available.is_dir():
         for package in sorted(available.glob("*.mhaiplugin")):
@@ -70,14 +73,14 @@ def resolve(installer, primary: Path, available: Path) -> list[dict[str, Any]]:
     main_manifest = installer.inspect_package(primary)
     catalog[main_manifest["id"]] = (primary, main_manifest)
     ordered: list[dict[str, Any]] = []
-    done: set[str] = set()
+    done: dict[str, str] = {}
     visiting: set[str] = set()
 
     def walk(key: str, minimum: str, is_main: bool = False):
         if key in visiting:
             raise PluginInstallError(f"Zyklische Plugin-Abhaengigkeit: {key}")
         if key in done:
-            if key in catalog and not compatible(str(catalog[key][1]["version"]), minimum):
+            if not compatible(done[key], minimum):
                 raise PluginInstallError(f"Abhaengigkeit {key} zu alt: mindestens {minimum}")
             return
         installed_path = installer.plugin_root / key / "plugin.json"
@@ -90,8 +93,21 @@ def resolve(installer, primary: Path, available: Path) -> list[dict[str, Any]]:
             if not isinstance(installed, dict) or installed.get("id") != key:
                 raise PluginInstallError(f"Installiertes Manifest ungueltig: {key}")
         if not is_main and installed and compatible(str(installed.get("version", "0")), minimum):
-            done.add(key)
+            visiting.add(key)
+            for dep, needed in dependencies(installed):
+                walk(dep, needed)
+            visiting.remove(key)
+            done[key] = str(installed["version"])
             return
+        if not is_main and fetch_missing is not None and (
+            key not in catalog or not compatible(str(catalog[key][1]["version"]), minimum)
+        ):
+            fetched = fetch_missing(key, minimum)
+            if fetched is not None:
+                manifest = installer.inspect_package(fetched)
+                if manifest["id"] != key:
+                    raise PluginInstallError("Falsche Plugin-ID im Release-Paket.")
+                catalog[key] = (fetched, manifest)
         if key not in catalog:
             raise PluginInstallError(
                 f"Abhaengigkeit fehlt: {key} (mindestens {minimum}). "
@@ -104,7 +120,7 @@ def resolve(installer, primary: Path, available: Path) -> list[dict[str, Any]]:
         for dep, needed in dependencies(manifest):
             walk(dep, needed)
         visiting.remove(key)
-        done.add(key)
+        done[key] = str(manifest["version"])
         digest = hashlib.sha256(package.read_bytes()).hexdigest()
         ordered.append({
             "plugin_id": key,

@@ -38,6 +38,7 @@ from windows_compute_node.jobs.queue import (
     JobQueue,
 )
 from windows_compute_node.plugins.dependency_plan import resolve
+from windows_compute_node.plugins.dependency_release import ReleaseDependencies
 from windows_compute_node.plugins.installer import (
     ComputePluginInstaller,
     PluginInstallError,
@@ -689,10 +690,12 @@ class ComputeNodeAPI:
                 if not isinstance(dependencies, list):
                     raise PluginInstallError("Ungueltige Plugin-Abhaengigkeiten.")
                 # Resolve the entire dependency chain before the single approval.
-                # Packages are staged by the MediaHub client or operator; no
-                # arbitrary network downloads are performed while planning.
+                # Prefer local packages, otherwise obtain verified official release assets.
                 catalog = self.runtime_dir / "plugin_package_catalog"
-                steps = resolve(self.plugin_installer, package, catalog)
+                provider = ReleaseDependencies(directory / "dependencies")
+                steps = resolve(
+                    self.plugin_installer, package, catalog, fetch_missing=provider.fetch
+                )
                 # Snapshot the exact bytes and hashes of every dependency.
                 # Confirmation must not trust mutable catalog files.
                 staged_steps = []

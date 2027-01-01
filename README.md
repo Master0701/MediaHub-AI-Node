@@ -1,10 +1,10 @@
 # MediaHub-AI-Node
 
-**Versionszuordnung:** GitHub-Hauptrelease `v0.9.5`; Raspberry-Pi-/Linux-AI-Node `0.8.27`; Windows Compute Node `0.2.5`. Das Pi-Paket wird unverändert aus v0.9.2 übernommen. Der Pi-Online-Installer bleibt unverändert. Speech- und Voice-Runtime behalten die Paketversion `0.1.0`.
+**Versionszuordnung:** GitHub-Hauptrelease `v0.9.6`; Raspberry-Pi-/Linux-AI-Node `0.8.27`; Windows Compute Node `0.2.6`. Das Pi-Paket wird unverändert aus v0.9.2 übernommen. Der Pi-Online-Installer bleibt unverändert. Speech- und Voice-Runtime behalten die Paketversion `0.1.0`.
 
 > Release-Vorbereitung vom 01.01.2027. Zielversionen; noch kein veröffentlichter Stand. Freigabe und endgültige Builds über die bestehenden Release-Assistenten. Keine Aussage über abgeschlossene Weitergaberechte oder einen bestandenen Online-Nulltest.
 
-**Zielstand:** AI-Node 0.8.27 / Windows Compute Node 0.2.5. Der Raspberry-Pi-Online-Installer bleibt unverändert.
+**Zielstand:** AI-Node 0.8.27 / Windows Compute Node 0.2.6. Der Raspberry-Pi-Online-Installer bleibt unverändert.
 
 **MediaHub-AI-Node** ist ein optionaler lokaler KI-, Wissens- und Medienanalyse-Knoten für Raspberry Pi und andere Linux-Systeme.
 
